@@ -27,6 +27,9 @@ on your own Vercel account, at the same address.
 
 ## Quick start
 
+> **Not on npm yet.** The first release is being tested on Windows, macOS and Linux. Until
+> then, you can [build it yourself](CONTRIBUTING.md).
+
 You need a site on Vercel and Node.js. Open a terminal in your project:
 
 ```bash
