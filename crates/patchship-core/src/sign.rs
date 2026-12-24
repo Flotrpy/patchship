@@ -73,12 +73,13 @@ impl UploadKey {
 
     /// A link that works for five minutes. It gives the browser that opens it a
     /// cookie, so that this browser sees each save at once.
-    pub fn developer_link(&self, site: &str, now: u64) -> String {
+    pub fn developer_link(&self, site: &str, now: u64, preview: bool) -> String {
+        let kind = if preview { "preview" } else { "live" };
         let host = site.split_once("://").map_or(site, |(_, host)| host);
         let expires = now + MAX_CLOCK_SKEW_SECS;
         let mut mac =
             Hmac::<Sha256>::new_from_slice(&self.secret).expect("HMAC takes any key size");
-        mac.update(format!("patchship-developer-v1\nlink\n{host}\n{expires}").as_bytes());
+        mac.update(format!("patchship-developer-v1\nlink {kind}\n{host}\n{expires}").as_bytes());
         let signature = hex(&mac.finalize().into_bytes());
         format!("{site}/_patchship/developer?token={expires}.{signature}")
     }

@@ -31,6 +31,7 @@ fn the_shared_protocol_fixture_is_current() {
         protocol: PROTOCOL,
         base: base.id(),
         parent: None,
+        preview: false,
         overlay: tree(&new).overlay_on(&base),
         sources: vec![RelPath::new("src/Button.tsx").unwrap()],
         bodies: vec![],
