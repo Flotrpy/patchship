@@ -3,7 +3,14 @@ import type { DurableObjectNamespace, Fetcher } from "@cloudflare/workers-types"
 import { ConflictError, checkPackName, type Pointer, type Store } from "@patchship/store";
 import { sha256 } from "./bytes.ts";
 import { developerMode, openDeveloperLink } from "./developer.ts";
-import { API_PREFIX, type BaseManifest, buildView, fileIndex, Gateway, servePage } from "./gateway.ts";
+import {
+  API_PREFIX,
+  type BaseManifest,
+  buildView,
+  fileIndex,
+  Gateway,
+  servePage,
+} from "./gateway.ts";
 import { contentType } from "./serve.ts";
 import { parseKeys } from "./sign.ts";
 import { activeVersion, parseState, previewVersion } from "./state.ts";

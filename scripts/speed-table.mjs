@@ -15,6 +15,8 @@ const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
 const out = [];
 
 const kinds = {
+  "cloudflare-vite": "Vite + React on Cloudflare",
+  "netlify-vite": "Vite + React on Netlify",
   vite: "Vite + React",
   next: "Next.js App Router",
   rust: "Rust handler",
@@ -26,10 +28,10 @@ const live = Object.entries(kinds).flatMap(([kind, label]) => {
 });
 if (live.length > 0) {
   out.push(
-    "From pressing save until a reload of the live site shows the change, on a free Vercel",
-    "Hobby site:",
+    "From pressing save until a reload of the live site shows the change, on free plans. The",
+    "host is Vercel unless the row says otherwise:",
     "",
-    "| | PatchShip, median | PatchShip, p95 | `vercel deploy --prod`, median |",
+    "| | PatchShip, median | PatchShip, p95 | A full deploy, median |",
     "| --- | --- | --- | --- |",
   );
   for (const { label, result } of live) {

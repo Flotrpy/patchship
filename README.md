@@ -15,7 +15,7 @@ Save-to-live for the React and Next.js site you already have. No full redeploy.
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 You save a file, press Ctrl+R on your live site, and see the change. The site stays
-on your own Vercel account, at the same address.
+on your own Vercel or Cloudflare account, at the same address.
 
 ## Why PatchShip
 
@@ -30,7 +30,7 @@ on your own Vercel account, at the same address.
 > **Not on npm yet.** The first release is being tested on Windows, macOS and Linux. Until
 > then, you can [build it yourself](CONTRIBUTING.md).
 
-You need a site on Vercel and Node.js. Open a terminal in your project:
+You need a site on Vercel or Cloudflare Workers, and Node.js. Open a terminal in your project:
 
 ```bash
 npx patchship connect
@@ -40,7 +40,7 @@ npx patchship live
 `connect` shows every change before it makes one, and asks once. Your site then needs
 one last normal deploy. After that, change something, save, and press Ctrl+R.
 
-Step by step: [Vercel](docs/connect-vercel.md) · [What about Netlify and Cloudflare?](docs/connect.md)
+Step by step: [Vercel](docs/connect-vercel.md) · [Cloudflare](docs/connect-cloudflare.md) · [All hosts](docs/connect.md)
 
 ![Three saves on a real live site. After each one, the terminal prints a new version, and a reload shows the button moved or renamed.](assets/demo.gif)
 
@@ -48,16 +48,17 @@ Step by step: [Vercel](docs/connect-vercel.md) · [What about Netlify and Cloudf
 
 ## What works where
 
-| | Vercel | Netlify | Cloudflare |
+| | Vercel | Cloudflare Workers | Netlify |
 | --- | --- | --- | --- |
-| Vite + React | Yes | Not yet | Not yet |
-| Next.js App Router, client components | Yes, Next.js 16 | Not yet | Not yet |
-| Next.js server components, server actions, route handlers | Needs a normal deploy | – | – |
-| Next.js Pages Router | No | – | – |
-| Tailwind and CSS Modules | Yes | Not yet | Not yet |
-| Rust and Go handlers | Yes | Not yet | Not yet |
+| Vite + React | Yes | Yes | Written, not yet tested on a real site |
+| Next.js App Router, client components | Yes, Next.js 16 | No, Workers cannot run code that arrives later | Not yet |
+| Next.js server components, server actions, route handlers | Needs a normal deploy | No | Not yet |
+| Next.js Pages Router | No | No | No |
+| Tailwind and CSS Modules | Yes | Yes | Not yet |
+| Rust and Go handlers | Yes | No, for the same reason | Not yet |
 | Existing Rust or Go servers | No | No | No |
-| Undo, history, private preview | Yes | Not yet | Not yet |
+| Undo, history, private preview | Yes | Yes | Not yet |
+| When other visitors see a save | Next.js: at once. Vite: within about 2 seconds | At once | Not yet known |
 
 These always need a normal deploy, and PatchShip tells you so with the reason and the
 command to run: new or updated npm packages, environment variables, framework and host
@@ -66,10 +67,10 @@ config, server code, and files in `public/` that keep their name.
 ## Speed
 
 <!-- speed:start -->
-From pressing save until a reload of the live site shows the change, on a free Vercel
-Hobby site:
+From pressing save until a reload of the live site shows the change, on free plans. The
+host is Vercel unless the row says otherwise:
 
-| | PatchShip, median | PatchShip, p95 | `vercel deploy --prod`, median |
+| | PatchShip, median | PatchShip, p95 | A full deploy, median |
 | --- | --- | --- | --- |
 | Vite + React | 0.96 s (50 runs) | 1.23 s | 17.56 s (10 runs) |
 | Next.js App Router | 0.61 s (50 runs) | 0.87 s | 14.29 s (10 runs) |

@@ -17,7 +17,7 @@ const option = (name, normal) =>
 const SAVES = option("--saves", 50);
 const DEPLOYS = option("--deploys", 0);
 const folder = resolve(target);
-const { url } = JSON.parse(readFileSync(join(folder, "patchship.json"), "utf8"));
+const { url, host } = JSON.parse(readFileSync(join(folder, "patchship.json"), "utf8"));
 const command = join(
   repo,
   "target/release",
@@ -31,6 +31,7 @@ const kinds = {
   go: { file: "handlers/hello-go/main.go", from: '"Go"', quote: true },
 };
 const { file, from, quote } = kinds[kind];
+const name = host === "vercel" ? kind : `${host}-${kind}`;
 const path = join(folder, file);
 const original = readFileSync(path, "utf8");
 let cookie = "";
@@ -66,7 +67,7 @@ async function until(label, started, everyMs) {
 }
 
 // Deploys are slow, so finished ones are kept if a later step stops.
-const partial = join(repo, "bench/results", `.deploys-${kind}.json`);
+const partial = join(repo, "bench/results", `.deploys-${name}.json`);
 const deploys = existsSync(partial) ? JSON.parse(readFileSync(partial, "utf8")) : [];
 const saves = { visible: [], reported: [] };
 try {
@@ -74,13 +75,16 @@ try {
     const label = `Deploy ${n} ${Date.now()}`;
     edit(label);
     const started = performance.now();
-    const shell = process.platform === "win32";
-    const { status } = spawnSync("vercel", ["deploy", "--prod", "--yes"], {
-      cwd: folder,
-      shell,
-      stdio: "ignore",
-    });
-    if (status !== 0) throw new Error("vercel deploy failed");
+    // The commands that PatchShip itself tells people to run.
+    const steps = {
+      vercel: ["vercel deploy --prod --yes"],
+      cloudflare: ["npx vite build", "npx wrangler deploy"],
+      netlify: ["netlify deploy --prod"],
+    }[host];
+    for (const step of steps) {
+      const { status } = spawnSync(step, { cwd: folder, shell: true, stdio: "ignore" });
+      if (status !== 0) throw new Error(`${step} failed`);
+    }
     deploys.push(await until(label, started, 250));
     writeFileSync(partial, JSON.stringify(deploys));
     console.log(`${kind} deploy ${n}: ${Math.round(deploys.at(-1))} ms`);
@@ -139,6 +143,7 @@ try {
 const report = {
   what: `Milliseconds from writing the file until a reload of ${url} shows the change.`,
   kind,
+  host,
   file,
   droppedConnections: dropped,
   saveToLive: { ...summary(saves.visible), firstAfterStart: saves.first, raw: saves.visible },
@@ -151,5 +156,5 @@ console.log(
   summary(saves.visible),
   deploys.length ? { fullDeploy: summary(deploys) } : "",
 );
-save(`save-to-live-${kind}`, report);
+save(`save-to-live-${name}`, report);
 rmSync(partial, { force: true });
