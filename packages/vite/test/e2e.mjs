@@ -8,7 +8,9 @@ import { randomBytes } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -35,14 +37,26 @@ const SITE = "http://localhost:4810";
 
 // A copy, so that the example itself is never edited.
 // The real path, because Windows can give a shortened one like RUNNER~1.
-// GitHub's own folder is on the same drive as the repository. Tailwind does not
-// find packages through a link to another drive.
-const temporary = process.env.RUNNER_TEMP ?? tmpdir();
-const work = realpathSync.native(mkdtempSync(join(temporary, "patchship-e2e-")));
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), "patchship-e2e-")));
 const app = join(work, "app");
 const skipped = new Set(["node_modules", "dist", ".patchship", "handlers"]);
 cpSync(example, app, { recursive: true, filter: (path) => !skipped.has(basename(path)) });
-symlinkSync(join(example, "node_modules"), join(app, "node_modules"), "junction");
+// Each package is linked to its real folder. pnpm's own links can be relative,
+// and those lead nowhere when they are reached through another link.
+const packages = join(example, "node_modules");
+for (const name of readdirSync(packages).flatMap((entry) =>
+  entry.startsWith("@")
+    ? readdirSync(join(packages, entry)).map((part) => `${entry}/${part}`)
+    : entry,
+)) {
+  if (name.startsWith(".")) continue;
+  mkdirSync(dirname(join(app, "node_modules", name)), { recursive: true });
+  symlinkSync(
+    realpathSync.native(join(packages, name)),
+    join(app, "node_modules", name),
+    "junction",
+  );
+}
 const env = {
   ...process.env,
   PATCHSHIP_KEY: `psk1_${randomBytes(4).toString("hex")}_${randomBytes(32).toString("hex")}`,
@@ -336,8 +350,6 @@ try {
   patchship.kill();
   await browser.close();
   server.close();
-  // The link goes first, so that the example's packages are not touched.
-  rmSync(join(app, "node_modules"), { force: true, recursive: false });
   await new Promise((done) => setTimeout(done, 500));
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
