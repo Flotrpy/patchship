@@ -49,8 +49,16 @@ export function withPatchShip(config: NextConfig = {}): NextConfig {
     async rewrites(): Promise<Rewrites> {
       const own = { source: "/_patchship/:path*", destination: "/api/patchship/:path*" };
       const others = (await config.rewrites?.()) ?? [];
-      if (Array.isArray(others)) return [own, ...others];
-      return { ...others, beforeFiles: [own, ...(others.beforeFiles ?? [])] };
+      const { beforeFiles, afterFiles, fallback } = Array.isArray(others)
+        ? { beforeFiles: [], afterFiles: others, fallback: [] }
+        : others;
+      // Last of all, so that the project's own routes always win.
+      const handlers = { source: "/api/:name", destination: "/api/patchship/handler/:name" };
+      return {
+        beforeFiles: beforeFiles ?? [],
+        afterFiles: [own, ...(afterFiles ?? [])],
+        fallback: [...(fallback ?? []), handlers],
+      };
     },
   };
 }
