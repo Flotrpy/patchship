@@ -1,0 +1,21 @@
+{
+  "url": "https://site.example/_patchship/push",
+  "method": "POST",
+  "testKey": "psk1_00c0ffee_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "timestamp": 1800000000,
+  "nonce": "0123456789abcdef0123456789abcdef",
+  "signature": "7bc2f4298f6a94e4aab1f3cc0cc9b41087bb6e085fb801f474e7d4d9341966a5",
+  "base": {
+    "id": "e34057fba2e69b2771939f66f04d12a21286ffde926cca73a471c508e2ace133",
+    "files": {
+      "assets/old-1.js": {
+        "hash": "f90c8d4c819e80811c3a4caeac1564ee608701b958e4f5e5050b1daacf9bfa64",
+        "size": 10
+      },
+      "index.html": {
+        "hash": "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4",
+        "size": 3
+      }
+    }
+  }
+}
