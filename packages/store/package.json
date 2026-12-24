@@ -1,0 +1,42 @@
+{
+  "name": "@patchship/store",
+  "version": "0.1.0",
+  "description": "Save-to-live for the React and Next.js site you already have. No full redeploy. Storage adapters.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Flotrpy/patchship.git",
+    "directory": "packages/store"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "patchship-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./local": {
+      "patchship-source": "./src/local.ts",
+      "types": "./dist/local.d.ts",
+      "default": "./dist/local.js"
+    },
+    "./vercel": {
+      "patchship-source": "./src/vercel.ts",
+      "types": "./dist/vercel.d.ts",
+      "default": "./dist/vercel.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@vercel/blob": "^3.0.1"
+  }
+}
