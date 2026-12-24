@@ -1,0 +1,10 @@
+[
+  {
+    "file": "logo.gif",
+    "alt": "The logos of React, Next.js, Rust and Go bounce around in a wide light banner and push each other away when they touch."
+  },
+  {
+    "file": "demo.gif",
+    "alt": "A live website with a black button at the top and a terminal below it. Three times, a file is saved, the terminal prints a new live version, and after a reload the button has moved or changed its text."
+  }
+]
