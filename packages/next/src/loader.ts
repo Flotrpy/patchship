@@ -1,6 +1,5 @@
 import { relative, sep } from "node:path";
-import { transformSync } from "oxc-transform";
-import { unwrapExports } from "./exports.ts";
+import { stripTypes, unwrapExports } from "./exports.ts";
 import { resolveLocal } from "./resolve.ts";
 
 interface LoaderContext {
@@ -13,18 +12,6 @@ export const SERVER_FILE =
   /(?:^|\/)(?:page|layout|template|default|route|loading|not-found|proxy|middleware|instrumentation|sitemap|robots|manifest|opengraph-image|twitter-image|icon|apple-icon)\.[cm]?[jt]sx?$/;
 
 const RUNTIME = "@patchship/next/boundary";
-
-/** Removes the types, which also drops imports that are only used as types. */
-export function stripTypes(filename: string, source: string, jsx: "preserve" | "automatic") {
-  const result = transformSync(filename, source, {
-    lang: /\.[cm]?ts$/.test(filename) ? "ts" : "tsx",
-    jsx: jsx === "preserve" ? "preserve" : { runtime: "automatic", development: false },
-    target: "es2022",
-  });
-  const [error] = result.errors;
-  if (error) throw new Error(error.codeframe ?? error.message);
-  return result.code;
-}
 
 /**
  * Prepares one module so that it can be replaced later:

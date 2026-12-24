@@ -36,6 +36,18 @@
     "./root": {
       "types": "./dist/root.d.ts",
       "default": "./dist/root.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./base": {
+      "types": "./dist/base.d.ts",
+      "default": "./dist/base.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "default": "./dist/worker.js"
     }
   },
   "scripts": {
@@ -51,7 +63,9 @@
     "magic-string": "^1.5.3",
     "oxc-parser": "^0.164.0",
     "oxc-transform": "^0.164.0",
-    "postcss": "^8.5.35"
+    "postcss": "^8.5.35",
+    "@patchship/gateway": "workspace:^",
+    "@patchship/store": "workspace:^"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
