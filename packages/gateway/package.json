@@ -1,0 +1,38 @@
+{
+  "name": "@patchship/gateway",
+  "version": "0.1.0",
+  "description": "Save-to-live for the React and Next.js site you already have. No full redeploy. Picks the live version on your host.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Flotrpy/patchship.git",
+    "directory": "packages/gateway"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "patchship-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vercel": {
+      "patchship-source": "./src/vercel.ts",
+      "types": "./dist/vercel.d.ts",
+      "default": "./dist/vercel.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit --customConditions patchship-source --rewriteRelativeImportExtensions false --allowImportingTsExtensions --rootDir ../.."
+  },
+  "dependencies": {
+    "@patchship/store": "workspace:^",
+    "@vercel/functions": "^4.0.7"
+  }
+}
