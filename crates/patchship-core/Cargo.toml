@@ -11,6 +11,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+getrandom = "0.4.4"
 hmac = "0.13.0"
 ignore = "0.4.35"
 notify = "9.0.1"
