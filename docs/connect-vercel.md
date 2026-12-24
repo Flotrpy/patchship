@@ -70,6 +70,7 @@ Start with `npx patchship doctor`. It names the problem and the fix.
 | `There is no package.json here` | You are in the wrong folder. Open the terminal in your project's folder. |
 | `The upload key was not accepted` | Another computer replaced the key. Run `npx patchship connect` again. |
 | `This change needs a normal deploy` | Run the command printed below it. Packages, variables and server code cannot go live by saving. |
+| `Vercel's protection against attacks is blocking programs` | Wait a few minutes. If you turned on *Attack Mode* under *Firewall*, PatchShip cannot save while it is on. |
 | `Another save went live first` | Somebody else saved. Get their changes, then save again. |
 | `The live site uses variables that are missing on this computer` | Add the named variables to a file called `.env.production.local`. Their values are in Vercel under *Settings → Environment Variables*. |
 
