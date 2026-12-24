@@ -9,3 +9,4 @@ pub mod index;
 pub mod manifest;
 pub mod path;
 pub mod sign;
+pub mod store;
