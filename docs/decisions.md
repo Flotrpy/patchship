@@ -117,8 +117,7 @@ How it works:
   and React keeps the server's HTML on the screen.
 - Pages stay static. A push renews them through a cache tag.
 
-Not proved yet: the same test on a real Vercel site, webpack builds, and apps
-that use Cache Components.
+Not proved yet: webpack builds, and apps that use Cache Components.
 
 A change needs a normal deploy when it reaches a server component, a server
 action, a route handler, or when new code uses a package export that the same
@@ -129,3 +128,28 @@ component did not use before.
 The first version waited for a script tag that the server had written. When that
 script had already failed, the page waited forever and never became interactive.
 The boundary now adds the script itself and stops waiting after ten seconds.
+
+## 14. Next.js sites need no middleware
+
+The first plan was to wrap `proxy.ts`. It is not needed. The root layout reads
+the live version through a tagged cache, and a push renews that tag, so Next.js
+renders each page once and the CDN serves it again. Visits cost no extra function
+call, and an existing `proxy.ts` stays as it is.
+
+Checked on a real Vercel Hobby site on 24 Dec 2026 with eight saves of the sample
+app: the server's HTML was new after 0.83 s in the middle case and 2.2 s in the
+slowest, which was the first save. For up to about 0.1 s afterwards, 5 answers
+still had the old page. This is a first check, not the benchmark.
+
+## 15. The deployed sources stay private
+
+To know what changed since the last deploy, the site keeps a list of its source
+files, their imports and their hashes. It is bundled into the server code and
+only returned to signed requests, because file names can say a lot.
+
+## 16. Going back is not a conflict
+
+When `patchship undo` runs while `patchship live` is watching, the live version
+moves back to one that this session already knows. The next save then goes
+through. A version that the session has never seen means that somebody else saved,
+and the save is refused.

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use patchship_core::change::Framework;
 use patchship_core::index::Delta;
 use patchship_core::path::RelPath;
 use patchship_core::project::Project;
@@ -114,7 +115,14 @@ fn live(site: Site, yes: bool, no_open: bool) -> Result<()> {
         println!("Nothing was changed.");
         return Ok(());
     }
-    let link = load_key(&config)?.developer_link(&config.url, now_ms() / 1000);
+    // A Vite site answers visitors from a cache that is a moment behind, so the
+    // developer's browser gets a signed link. Next.js renews its pages instead.
+    let needs_link = config.framework() != Framework::Next;
+    let link = if needs_link {
+        load_key(&config)?.developer_link(&config.url, now_ms() / 1000)
+    } else {
+        config.url.clone()
+    };
     let mut watcher = ProjectWatcher::start(&root)?;
     let mut project = Project::open(&root);
     let mut shipper = Shipper::start(&root, config.clone(), api, project.index())?;
@@ -123,7 +131,8 @@ fn live(site: Site, yes: bool, no_open: bool) -> Result<()> {
         eprintln!("{error:#}\nThe live site was not changed.");
     }
     let _ = project.save_cache();
-    if no_open || webbrowser::open(&link).is_err() {
+    let opened = !no_open && webbrowser::open(&link).is_ok();
+    if !opened && needs_link {
         println!("Open this once, so that your browser shows each save at once:\n  {link}");
     }
     println!("Watching for saves. Press Ctrl+C to stop.");
