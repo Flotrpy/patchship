@@ -1,6 +1,7 @@
 //! Core library for PatchShip: hashing, imports, the dependency graph,
 //! change rules, manifests, signing, storage and file watching.
 
+pub mod change;
 pub mod graph;
 pub mod hash;
 pub mod imports;
