@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -33,7 +34,8 @@ const example = join(repo, "examples/vite-react");
 const SITE = "http://localhost:4810";
 
 // A copy, so that the example itself is never edited.
-const work = mkdtempSync(join(tmpdir(), "patchship-e2e-"));
+// The real path, because Windows can give a shortened one like RUNNER~1.
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), "patchship-e2e-")));
 const app = join(work, "app");
 const skipped = new Set(["node_modules", "dist", ".patchship", "handlers"]);
 cpSync(example, app, { recursive: true, filter: (path) => !skipped.has(basename(path)) });
@@ -49,7 +51,7 @@ writeFileSync(
 execFileSync(process.execPath, [join(example, "node_modules/vite/bin/vite.js"), "build"], {
   cwd: app,
   env,
-  stdio: "ignore",
+  stdio: ["ignore", "ignore", "inherit"],
 });
 
 /** The host. `mode` switches on the failures that the tests need. */

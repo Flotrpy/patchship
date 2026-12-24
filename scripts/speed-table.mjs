@@ -99,6 +99,9 @@ const next = `${readme.slice(0, readme.indexOf(start) + start.length)}\n${out.jo
 if (process.argv.includes("--check")) {
   if (next !== readme) {
     console.error("The speed section is out of date. Run: node scripts/speed-table.mjs");
+    const [old, now] = [readme.split("\n"), next.split("\n")];
+    const line = now.findIndex((text, i) => text !== old[i]);
+    console.error(`Line ${line + 1}\n  is:        ${old[line]}\n  should be: ${now[line]}`);
     process.exit(1);
   }
 } else {
