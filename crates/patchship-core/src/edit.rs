@@ -221,11 +221,13 @@ pub fn unwrap_layout(source: &str) -> String {
 /// The function that answers for files the deployment does not have.
 const FUNCTION: &str = "/api/patchship";
 
-fn own_rewrites() -> [Value; 2] {
+fn own_rewrites() -> [Value; 3] {
     // Unnamed patterns, because named ones change the address the function sees.
     [
         json!({ "source": "/_patchship/(.*)", "destination": FUNCTION }),
         json!({ "source": "/(.*\\.[A-Za-z0-9]+)", "destination": FUNCTION }),
+        // For handlers. The project's own functions are found before rewrites.
+        json!({ "source": "/api/(.*)", "destination": FUNCTION }),
     ]
 }
 
@@ -423,7 +425,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             .collect();
         assert_eq!(
             sources,
-            ["/_patchship/(.*)", "/(.*\\.[A-Za-z0-9]+)", "/(.*)"]
+            [
+                "/_patchship/(.*)",
+                "/(.*\\.[A-Za-z0-9]+)",
+                "/api/(.*)",
+                "/(.*)"
+            ]
         );
         assert_eq!(add_vercel_rewrites(Some(&edited)).unwrap(), edited);
         assert_eq!(remove_vercel_rewrites(&edited).as_deref(), Some(original));

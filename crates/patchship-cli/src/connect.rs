@@ -3,6 +3,7 @@
 //! Every step first looks whether it is already done, so running the command
 //! again after a stop continues where it left off.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -124,7 +125,7 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
 
     plan::apply(root, &changes, true)?;
     install(root, &missing)?;
-    let mut store = old.and_then(|config| config.store);
+    let (mut store, handlers) = old.map_or_else(Default::default, |old| (old.store, old.handlers));
     if !has_store {
         println!("Creating the Blob store.");
         store = vercel.create_store(&store_name(root))?;
@@ -151,7 +152,9 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
     let url = vercel.site_url(&link)?.context(
         "Vercel does not list an address for this site yet. Run `patchship connect` again.",
     )?;
-    finish(root, &new_config(&link, framework, url, store))
+    let mut config = new_config(&link, framework, url, store);
+    config.handlers = handlers;
+    finish(root, &config)
 }
 
 fn new_config(link: &Link, framework: FrameworkName, url: String, store: Option<String>) -> Config {
@@ -162,6 +165,7 @@ fn new_config(link: &Link, framework: FrameworkName, url: String, store: Option<
         url,
         project: Some(link.project_id.clone()),
         store,
+        handlers: BTreeMap::new(),
     }
 }
 

@@ -26,7 +26,8 @@ pub const FUNCTION: &str = r#"import { handleApi } from "@patchship/gateway/verc
 export default { fetch: handleApi };
 "#;
 
-pub const ROUTE: &str = "export { GET, POST } from \"@patchship/next/server\";\n";
+pub const ROUTE: &str =
+    "export { DELETE, GET, PATCH, POST, PUT } from \"@patchship/next/server\";\n";
 
 const IGNORED: &str = ".patchship/";
 

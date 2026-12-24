@@ -10,8 +10,19 @@ use crate::path::RelPath;
 /// Bump this when the push format changes. The gateway refuses other versions.
 pub const PROTOCOL: u32 = 1;
 
-/// The largest single file the gateway accepts.
+/// The largest file that a host's function can send to a visitor.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Handlers stay on the server, so they may be larger. Go programs often are.
+pub const MAX_HANDLER_BYTES: u64 = 16 * 1024 * 1024;
+
+fn max_bytes(path: &RelPath) -> u64 {
+    if path.starts_with_dir("_handlers") {
+        MAX_HANDLER_BYTES
+    } else {
+        MAX_FILE_BYTES
+    }
+}
 
 /// The first bytes of every pack.
 pub const PACK_MAGIC: &[u8; 8] = b"PSPACK1\n";
@@ -90,7 +101,10 @@ pub struct PushHeader {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PackError {
-    #[error("`{path}` is {size} bytes, more than the limit of {MAX_FILE_BYTES} bytes")]
+    #[error(
+        "`{path}` is {size} bytes, more than the limit of {} bytes",
+        max_bytes(path)
+    )]
     TooLarge { path: RelPath, size: u64 },
     #[error("`{0}` is listed in the build but its content is missing or different")]
     WrongContent(RelPath),
@@ -111,7 +125,7 @@ pub fn encode_pack(
     let mut included = BTreeSet::new();
     header.bodies.clear();
     for (path, file) in &header.overlay.files {
-        if file.size > MAX_FILE_BYTES {
+        if file.size > max_bytes(path) {
             return Err(PackError::TooLarge {
                 path: path.clone(),
                 size: file.size,

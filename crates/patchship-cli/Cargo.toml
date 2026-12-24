@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
 keyring = "4.2.0"
 patchship-core = { path = "../patchship-core", version = "0.1.0" }
 serde = { version = "1.0.230", features = ["derive"] }
