@@ -3,7 +3,15 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { MemoryStore } from "@patchship/store";
-import { decodePack, parseKeys, servePage, verifyRequest } from "../src/index.ts";
+import {
+  decodePack,
+  parseKeys,
+  parseState,
+  previewVersion,
+  serveAsset,
+  servePage,
+  verifyRequest,
+} from "../src/index.ts";
 import { type Files, KEY, manifest, pack, SITE, signed, TestSite } from "./helpers.ts";
 
 const page = (script: string, text = "") =>
@@ -320,4 +328,33 @@ test("the live view stays small, so large pages are passed on by file", async ()
   const result = await visit(site);
   assert.ok(result && "file" in result);
   assert.equal(result.path, "index.html");
+});
+
+test("a preview never changes what visitors get", async () => {
+  const site = new TestSite(BASE);
+  await site.push(moved(1));
+  const preview = await site.push(moved(2), { preview: true, parent: "anything" });
+  assert.equal(preview.status, 200);
+  assert.equal(await visitText(site), moved(1)["index.html"]);
+  const state = parseState((await site.store.readPointer())?.text ?? "");
+  assert.equal(
+    previewVersion(state, site.deployment)?.files["index.html"]?.hash,
+    manifest(moved(2)).files["index.html"]?.hash,
+  );
+  assert.equal(previewVersion({ ...state, preview: null }, site.deployment)?.id, "v1");
+  // Shipping it for real sends no file twice.
+  const known = new Set(Object.keys(state.bodies));
+  const live = await site.push(moved(2), { parent: "v1", known });
+  assert.deepEqual([live.status, live.body.live], [200, "v3"]);
+  assert.equal(await visitText(site), moved(2)["index.html"]);
+});
+
+test("handlers keep answering after a normal deploy, and are never sent out", async () => {
+  const site = new TestSite(BASE);
+  await site.push({ ...moved(1), "_handlers/hello.wasm": "code" });
+  site.deployment = "dpl_2";
+  const index = await (await site.send(new Request(`${SITE}/_patchship/files`))).json();
+  assert.ok(index["_handlers/hello.wasm"]);
+  const direct = await serveAsset("_handlers/hello.wasm", index, site.store);
+  assert.equal(direct.status, 404);
 });
