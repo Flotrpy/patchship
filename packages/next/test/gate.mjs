@@ -128,7 +128,10 @@ async function gate(name, run) {
     failures += 1;
     console.log(`FAIL  ${name}\n      ${error.message.split("\n").slice(0, 4).join("\n      ")}`);
   } finally {
-    for (const { page } of opened) await page.close();
+    for (const { page } of opened) {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await page.close();
+    }
     if (restore())
       await result().catch((error) => console.log(`      after restoring: ${error.message}`));
   }
@@ -409,6 +412,7 @@ try {
     },
   });
   await ready(control.page).catch(() => {});
+  await control.page.unrouteAll({ behavior: "ignoreErrors" });
   const caught = control.errors.some((error) => /418|hydrat/i.test(error));
   const first = control.errors[0]?.slice(0, 80);
   console.log(`${caught ? "pass " : "FAIL "} control: a real mismatch is detected  (${first})`);
