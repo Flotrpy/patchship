@@ -22,6 +22,16 @@ export function storeContract(name: string, open: () => Promise<Store>): void {
     }
   });
 
+  test(`${name}: the tag from a read works for the next write, at any size`, async () => {
+    const store = await open();
+    // Hosts compress larger answers, which can change the tag they send.
+    for (const size of [10, 5_000, 200_000]) {
+      const before = await store.readPointer();
+      await store.movePointer(before?.tag ?? null, "a".repeat(size));
+    }
+    assert.equal((await store.readPointer())?.text.length, 200_000);
+  });
+
   test(`${name}: an old tag cannot move the pointer`, async () => {
     const store = await open();
     const first = await store.movePointer(null, "one");

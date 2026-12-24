@@ -2,6 +2,12 @@ import { BlobError, BlobPreconditionFailedError, del, get, put } from "@vercel/b
 import { ConflictError, checkPackName, type Pointer, type Store } from "./index.ts";
 
 /**
+ * Blob marks the tag of a compressed answer as weak (`W/"..."`), but a
+ * conditional write only accepts the strong form of the same tag.
+ */
+const strongTag = (etag: string) => etag.replace(/^W\//, "");
+
+/**
  * Keeps everything in a private Vercel Blob store. On Vercel, the SDK signs in
  * by itself with the project's short-lived token.
  */
@@ -24,7 +30,7 @@ export class VercelBlobStore implements Store {
     // A cached read can be up to 60 seconds old.
     const found = await get(this.#pointerPath, { access: "private", useCache: false });
     if (found?.statusCode !== 200) return null;
-    return { text: await new Response(found.stream).text(), tag: found.blob.etag };
+    return { text: await new Response(found.stream).text(), tag: strongTag(found.blob.etag) };
   }
 
   async movePointer(expected: string | null, text: string): Promise<Pointer> {
@@ -35,7 +41,7 @@ export class VercelBlobStore implements Store {
         cacheControlMaxAge: 60,
         ...(expected === null ? {} : { allowOverwrite: true, ifMatch: expected }),
       });
-      return { text, tag: etag };
+      return { text, tag: strongTag(etag) };
     } catch (error) {
       const lost =
         error instanceof BlobPreconditionFailedError ||
