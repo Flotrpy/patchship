@@ -25,6 +25,16 @@
       "patchship-source": "./src/vercel.ts",
       "types": "./dist/vercel.d.ts",
       "default": "./dist/vercel.js"
+    },
+    "./netlify": {
+      "patchship-source": "./src/netlify.ts",
+      "types": "./dist/netlify.d.ts",
+      "default": "./dist/netlify.js"
+    },
+    "./netlify-edge": {
+      "patchship-source": "./src/netlify-edge.ts",
+      "types": "./dist/netlify-edge.d.ts",
+      "default": "./dist/netlify-edge.js"
     }
   },
   "scripts": {

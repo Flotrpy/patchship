@@ -30,6 +30,11 @@
       "patchship-source": "./src/vercel.ts",
       "types": "./dist/vercel.d.ts",
       "default": "./dist/vercel.js"
+    },
+    "./netlify": {
+      "patchship-source": "./src/netlify.ts",
+      "types": "./dist/netlify.d.ts",
+      "default": "./dist/netlify.js"
     }
   },
   "scripts": {
@@ -37,6 +42,7 @@
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
+    "@netlify/blobs": "^11.1.15",
     "@vercel/blob": "^3.0.1"
   }
 }
