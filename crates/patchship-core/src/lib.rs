@@ -3,4 +3,5 @@
 
 pub mod hash;
 pub mod imports;
+pub mod index;
 pub mod path;
