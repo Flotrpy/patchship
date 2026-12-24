@@ -12,7 +12,7 @@
     "typecheck": "pnpm -r --parallel --filter \"./packages/*\" run typecheck",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "node --test \"packages/*/test/**/*.test.ts\""
+    "test": "node --conditions=patchship-source --test \"packages/*/test/**/*.test.ts\""
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
