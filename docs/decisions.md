@@ -153,3 +153,21 @@ When `patchship undo` runs while `patchship live` is watching, the live version
 moves back to one that this session already knows. The next save then goes
 through. A version that the session has never seen means that somebody else saved,
 and the save is refused.
+
+## 17. How `connect` changes a project
+
+- It works out every change first, shows the list, and asks once.
+- Each edit can be repeated without effect and taken back exactly. The text from
+  before is kept in `.patchship/before`, and `disconnect` uses it when the file was
+  not edited since. Otherwise it removes only its own lines.
+- A config it does not understand is left alone, with instructions. An existing
+  `middleware.ts` is never replaced.
+- It never passes `--yes` to `vercel link`, see decision 10.
+- The upload key is saved in the system keychain under the host's project id, so a
+  run that stopped halfway finds it again.
+
+## 18. Removing things is always confirmed by a person
+
+Vercel's tool asks before it removes a secret or a store, and refuses when no
+person can answer. `patchship disconnect` passes that question on instead of
+answering it. The secret is removed first, so a "no" leaves everything as it was.
