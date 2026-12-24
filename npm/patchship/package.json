@@ -1,0 +1,39 @@
+{
+  "name": "patchship",
+  "version": "0.1.0",
+  "description": "Save-to-live for the React and Next.js site you already have. No full redeploy.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/Flotrpy/patchship#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Flotrpy/patchship.git",
+    "directory": "npm/patchship"
+  },
+  "keywords": [
+    "react",
+    "nextjs",
+    "vite",
+    "vercel",
+    "deploy",
+    "rust",
+    "go",
+    "live"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "patchship": "bin/patchship.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "optionalDependencies": {
+    "@patchship/cli-darwin-arm64": "0.1.0",
+    "@patchship/cli-darwin-x64": "0.1.0",
+    "@patchship/cli-linux-arm64": "0.1.0",
+    "@patchship/cli-linux-x64": "0.1.0",
+    "@patchship/cli-win32-x64": "0.1.0"
+  }
+}

@@ -198,6 +198,14 @@ impl Api {
             )
         })?;
         let status = response.status().as_u16();
+        if response.headers().contains_key("x-vercel-mitigated") {
+            bail!(
+                "Vercel's protection against attacks is blocking programs on {} right now. \
+                 Wait a few minutes. If it stays, look at Firewall in the Vercel dashboard: \
+                 Attack Mode also blocks PatchShip.",
+                self.host
+            );
+        }
         let text = response
             .body_mut()
             .with_config()

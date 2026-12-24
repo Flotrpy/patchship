@@ -1,0 +1,56 @@
+name: Release
+
+# Runs for a version tag. It builds everything and attaches it to a draft
+# release. Publishing to npm and crates.io stays a step for a person.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { target: win32-x64, os: windows-latest, triple: x86_64-pc-windows-msvc }
+          - { target: darwin-arm64, os: macos-latest, triple: aarch64-apple-darwin }
+          - { target: darwin-x64, os: macos-latest, triple: x86_64-apple-darwin }
+          - { target: linux-x64, os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu }
+          - { target: linux-arm64, os: ubuntu-22.04-arm, triple: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.triple }} && rustup default stable
+      - run: cargo build --release --locked -p patchship --target ${{ matrix.triple }}
+      - name: Pack for npm
+        shell: bash
+        run: |
+          ending=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          node scripts/make-npm.mjs ${{ matrix.target }} target/${{ matrix.triple }}/release/patchship$ending pack
+          mkdir packages-out && cd pack && npm pack --pack-destination ../packages-out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-${{ matrix.target }}
+          path: packages-out/*.tgz
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile && pnpm build
+      - run: |
+          mkdir out
+          for name in store gateway vite next; do (cd packages/$name && pnpm pack --pack-destination ../../out); done
+          (cd npm/patchship && npm pack --pack-destination ../../out)
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/*.tgz --draft --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
