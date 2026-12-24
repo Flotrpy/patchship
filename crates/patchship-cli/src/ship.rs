@@ -1,0 +1,383 @@
+//! Turns a save into a live version: check, build, compare, upload.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use patchship_core::change::{Framework, Reason, changed_packages, needs_deploy};
+use patchship_core::hash::{ContentHash, hash_files};
+use patchship_core::index::Index;
+use patchship_core::manifest::{FileInfo, Overlay, PROTOCOL, PushHeader, Tree, encode_pack};
+use patchship_core::path::RelPath;
+
+use crate::api::{Api, Refused, Usage};
+use crate::config::Config;
+use crate::worker::Worker;
+
+pub struct Shipper {
+    root: PathBuf,
+    config: Config,
+    api: Api,
+    worker: Worker,
+    base_id: ContentHash,
+    base: Tree,
+    live: Option<String>,
+    stored: BTreeSet<ContentHash>,
+    guard: Guard,
+    last: Option<Tree>,
+}
+
+pub enum Outcome {
+    /// The build is the same as before, so there is nothing to show.
+    NoChange,
+    Live(Shipped),
+    NeedsDeploy(BTreeSet<Reason>),
+}
+
+pub struct Shipped {
+    pub version: String,
+    pub files: usize,
+    pub bytes: usize,
+    pub took: Duration,
+    pub fresh: bool,
+    pub usage: Usage,
+}
+
+/// Files that need a normal deploy when they change, as they were at the start.
+#[derive(Default)]
+struct Guard {
+    files: BTreeMap<RelPath, ContentHash>,
+    package_json: Option<String>,
+}
+
+impl Guard {
+    fn read(root: &Path, index: &Index, framework: Framework) -> Self {
+        let mut files: BTreeMap<RelPath, ContentHash> = index
+            .iter()
+            .filter(|(path, _)| needs_deploy(path, framework).is_some())
+            .map(|(path, entry)| (path.clone(), entry.hash))
+            .collect();
+        // Files with secrets are ignored by Git, so the index does not have them.
+        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if let Some(path) = name.to_str().and_then(|name| RelPath::new(name).ok())
+                && matches!(needs_deploy(&path, framework), Some(Reason::Environment(_)))
+                && let Ok(hash) = ContentHash::of_file(&entry.path())
+            {
+                files.insert(path, hash);
+            }
+        }
+        Self {
+            files,
+            package_json: fs::read_to_string(root.join("package.json")).ok(),
+        }
+    }
+
+    /// Why the project can no longer be shipped live, compared with the start.
+    fn reasons(&self, now: &Self, framework: Framework) -> BTreeSet<Reason> {
+        let mut reasons: BTreeSet<Reason> = self
+            .files
+            .keys()
+            .chain(now.files.keys())
+            .filter(|path| self.files.get(*path) != now.files.get(*path))
+            .filter_map(|path| needs_deploy(path, framework))
+            .collect();
+        if let (Some(old), Some(new)) = (&self.package_json, &now.package_json)
+            && let Some(names) = changed_packages(old, new).filter(|names| !names.is_empty())
+        {
+            reasons.insert(Reason::Packages(names));
+        }
+        reasons
+    }
+}
+
+/// Files that keep their name are answered by the host before PatchShip runs.
+fn fixed_addresses(overlay: &Overlay, base: &Tree) -> impl Iterator<Item = Reason> {
+    overlay
+        .files
+        .keys()
+        .chain(&overlay.removed)
+        .filter(|path| path.extension() != "html" && base.0.contains_key(*path))
+        // A removed file with a hashed name is simply not used any more.
+        .filter(|path| overlay.files.contains_key(*path))
+        .map(|path| Reason::FixedAddress(path.clone()))
+}
+
+/// Reads a finished build. Returns its files and where each one is on disk.
+fn read_build(folders: &[&Path]) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)> {
+    fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<RelPath, PathBuf>) -> Result<()> {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(root, &path, found)?;
+            } else {
+                let rel = RelPath::from_root(root, &path).with_context(|| {
+                    format!("{} has a name that cannot be shipped.", path.display())
+                })?;
+                found.insert(rel, path);
+            }
+        }
+        Ok(())
+    }
+    let mut places = BTreeMap::new();
+    for folder in folders.iter().filter(|folder| folder.is_dir()) {
+        walk(folder, folder, &mut places)?;
+    }
+    let paths: Vec<PathBuf> = places.values().cloned().collect();
+    let mut tree = Tree::default();
+    for ((rel, path), hash) in places.iter().zip(hash_files(&paths)) {
+        let size = fs::metadata(path)?.len();
+        tree.0.insert(rel.clone(), FileInfo { hash: hash?, size });
+    }
+    Ok((tree, places))
+}
+
+impl Shipper {
+    pub fn start(root: &Path, config: Config, api: Api, index: &Index) -> Result<Self> {
+        let status = api.status()?;
+        let Some(base) = status.base else {
+            bail!(
+                "The live site was built without the PatchShip plugin. Deploy once: {}",
+                config.host().deploy_command()
+            );
+        };
+        let worker = Worker::start(root)?;
+        let missing: Vec<&str> = base
+            .env
+            .iter()
+            .filter(|name| !worker.env.contains(name))
+            .map(String::as_str)
+            .collect();
+        if !missing.is_empty() {
+            bail!(
+                "The live site uses variables that are missing on this computer: {}.\n\
+                 A build from here would break the site. Add them to .env.production.local.",
+                missing.join(", ")
+            );
+        }
+        let guard = Guard::read(root, index, config.framework());
+        Ok(Self {
+            root: root.to_path_buf(),
+            api,
+            worker,
+            base_id: base.id,
+            base: base.tree(),
+            live: status.live,
+            stored: status.stored,
+            guard,
+            last: None,
+            config,
+        })
+    }
+
+    /// Builds once without shipping, so the first save is as fast as the rest.
+    pub fn warm_up(&mut self) -> Result<()> {
+        let built = self.worker.build()?;
+        let folders: Vec<&Path> = [Some(&built.out_dir), built.public_dir.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::as_path)
+            .collect();
+        self.last = Some(read_build(&folders)?.0);
+        Ok(())
+    }
+
+    pub fn ship(
+        &mut self,
+        index: &Index,
+        sources: Vec<RelPath>,
+        started: Instant,
+    ) -> Result<Outcome> {
+        let framework = self.config.framework();
+        let reasons = self
+            .guard
+            .reasons(&Guard::read(&self.root, index, framework), framework);
+        if !reasons.is_empty() {
+            return Ok(Outcome::NeedsDeploy(reasons));
+        }
+
+        let built = self.worker.build()?;
+        let folders: Vec<&Path> = [Some(&built.out_dir), built.public_dir.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::as_path)
+            .collect();
+        let (tree, places) = read_build(&folders)?;
+        if self.last.as_ref() == Some(&tree) {
+            return Ok(Outcome::NoChange);
+        }
+        let overlay = tree.overlay_on(&self.base);
+        let fixed: BTreeSet<Reason> = fixed_addresses(&overlay, &self.base).collect();
+        if !fixed.is_empty() {
+            return Ok(Outcome::NeedsDeploy(fixed));
+        }
+
+        let files = overlay.files.len();
+        let result = self.upload(&overlay, &places, &sources);
+        let (changed, bytes) = match result {
+            Err(error) if is_refused(&error, "missing-file") => {
+                // The site cleaned up an old file. Ask what it has and resend.
+                self.refresh()?;
+                self.upload(&overlay, &places, &sources)?
+            }
+            Err(error) => {
+                // Whatever went live meanwhile, the next save builds on it.
+                if is_refused(&error, "conflict") || is_refused(&error, "base-changed") {
+                    self.refresh()?;
+                }
+                return Err(error);
+            }
+            Ok(done) => done,
+        };
+        self.stored
+            .extend(overlay.files.values().map(|file| file.hash));
+        self.last = Some(tree);
+        self.live.clone_from(&changed.live);
+        Ok(Outcome::Live(Shipped {
+            version: changed.live.unwrap_or_default(),
+            files,
+            bytes,
+            took: started.elapsed(),
+            fresh: changed.fresh,
+            usage: changed.usage,
+        }))
+    }
+
+    fn upload(
+        &self,
+        overlay: &Overlay,
+        places: &BTreeMap<RelPath, PathBuf>,
+        sources: &[RelPath],
+    ) -> Result<(crate::api::Changed, usize)> {
+        let header = PushHeader {
+            protocol: PROTOCOL,
+            base: self.base_id,
+            parent: self.live.clone(),
+            overlay: overlay.clone(),
+            sources: sources.to_vec(),
+            bodies: Vec::new(),
+        };
+        let pack = encode_pack(header, &self.stored, |path| {
+            fs::read(places.get(path)?).ok()
+        })?;
+        Ok((self.api.push(&pack)?, pack.len()))
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        let status = self.api.status()?;
+        if let Some(base) = status.base {
+            self.base_id = base.id;
+            self.base = base.tree();
+        }
+        self.live = status.live;
+        self.stored = status.stored;
+        Ok(())
+    }
+}
+
+fn is_refused(error: &anyhow::Error, code: &str) -> bool {
+    error
+        .downcast_ref::<Refused>()
+        .is_some_and(|refused| refused.code == code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(files: &[(&str, &str)]) -> (tempfile::TempDir, Index) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let mut index = Index::default();
+        index.refresh(dir.path());
+        (dir, index)
+    }
+
+    #[test]
+    fn a_changed_config_blocks_shipping_until_it_is_changed_back() {
+        let (dir, mut index) = project(&[
+            (".gitignore", ".env*"),
+            (".env.production", "VITE_A=1"),
+            ("vite.config.ts", "export default {}"),
+            ("package.json", r#"{"dependencies":{"react":"19.0.0"}}"#),
+            ("src/App.tsx", "1"),
+        ]);
+        let root = dir.path();
+        let start = Guard::read(root, &index, Framework::Vite);
+        let mut check = |path: &str, text: &str| {
+            fs::write(root.join(path), text).unwrap();
+            index.refresh(root);
+            start.reasons(&Guard::read(root, &index, Framework::Vite), Framework::Vite)
+        };
+        assert!(check("src/App.tsx", "2").is_empty());
+        assert!(matches!(
+            check(".env.production", "VITE_A=2").first(),
+            Some(Reason::Environment(_))
+        ));
+        assert!(check(".env.production", "VITE_A=1").is_empty());
+        assert_eq!(check("vite.config.ts", "export default { a: 1 }").len(), 1);
+        assert_eq!(
+            check("package.json", r#"{"dependencies":{"react":"19.1.0"}}"#).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn only_files_that_keep_their_address_need_a_deploy() {
+        let info = |text: &str| FileInfo::of(text.as_bytes());
+        let tree = |files: &[(&str, &str)]| {
+            Tree(
+                files
+                    .iter()
+                    .map(|(path, text)| (RelPath::new(*path).unwrap(), info(text)))
+                    .collect(),
+            )
+        };
+        let base = tree(&[
+            ("index.html", "1"),
+            ("logo.svg", "1"),
+            ("assets/a-1.js", "1"),
+        ]);
+        let moved = tree(&[
+            ("index.html", "2"),
+            ("logo.svg", "1"),
+            ("assets/a-2.js", "2"),
+        ]);
+        assert_eq!(fixed_addresses(&moved.overlay_on(&base), &base).count(), 0);
+        let logo = tree(&[
+            ("index.html", "1"),
+            ("logo.svg", "2"),
+            ("assets/a-1.js", "1"),
+        ]);
+        let reasons: Vec<Reason> = fixed_addresses(&logo.overlay_on(&base), &base).collect();
+        assert_eq!(
+            reasons,
+            [Reason::FixedAddress(RelPath::new("logo.svg").unwrap())]
+        );
+    }
+
+    #[test]
+    fn a_build_is_read_from_the_output_and_the_public_folder() {
+        let (dir, _) = project(&[
+            ("out/index.html", "x"),
+            ("out/assets/a.js", "y"),
+            ("public/logo.svg", "z"),
+        ]);
+        let folders = [
+            dir.path().join("out"),
+            dir.path().join("public"),
+            dir.path().join("missing"),
+        ];
+        let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
+        let (tree, places) = read_build(&folders).unwrap();
+        let names: Vec<&str> = tree.0.keys().map(RelPath::as_str).collect();
+        assert_eq!(names, ["assets/a.js", "index.html", "logo.svg"]);
+        assert_eq!(places.len(), 3);
+    }
+}
