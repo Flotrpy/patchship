@@ -2,4 +2,5 @@
 //! change rules, manifests, signing, storage and file watching.
 
 pub mod hash;
+pub mod imports;
 pub mod path;
