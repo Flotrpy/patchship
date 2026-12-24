@@ -41,6 +41,7 @@ pub enum Reason {
     FrameworkConfig(RelPath),
     HostConfig(RelPath),
     ServerCode(RelPath),
+    FixedAddress(RelPath),
 }
 
 impl fmt::Display for Reason {
@@ -55,6 +56,12 @@ impl fmt::Display for Reason {
             Self::FrameworkConfig(path) => write!(f, "framework config changed in {path}"),
             Self::HostConfig(path) => write!(f, "host config changed in {path}"),
             Self::ServerCode(path) => write!(f, "{path} runs on the server"),
+            Self::FixedAddress(path) => {
+                write!(
+                    f,
+                    "/{path} keeps the same address, and the host serves it by itself"
+                )
+            }
         }
     }
 }
