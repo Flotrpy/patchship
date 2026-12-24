@@ -171,3 +171,32 @@ and the save is refused.
 Vercel's tool asks before it removes a secret or a store, and refuses when no
 person can answer. `patchship disconnect` passes that question on instead of
 answering it. The secret is removed first, so a "no" leaves everything as it was.
+
+## 19. Handlers run in our own small WASI layer
+
+`node:wasi` is experimental and gives a program real file handles. The gateway
+has its own layer instead, with input, output, time and random numbers, and no
+file system or network at all. Each request runs in a worker thread, so one that
+never ends can be stopped, and the memory limit is written into the module before
+it is compiled. This limits mistakes. It is not a sandbox for untrusted code.
+
+## 20. Handlers outlive a normal deploy
+
+Hosts cannot compile Rust or Go for us. If a normal deploy replaced handlers as it
+replaces pages, `/api/hello` would vanish until the next save. So the handlers of
+the last live version keep answering after a deploy.
+
+## 21. Standard Go instead of TinyGo
+
+Measured on 24 Dec 2026 on Windows 11 with a Ryzen 7 7700X, for a handler that
+reads and writes JSON. Three rebuilds after a one-line edit each:
+
+| Compiler | Rebuild | Size |
+| --- | --- | --- |
+| Go 1.27.0 | 2.3 s | 4.4 MB, uploaded with gzip |
+| TinyGo 0.45.0 | about 60 s, then failed | none, it also needs `wasm-opt` |
+| Rust 1.100.1 | 3.1 to 3.5 s | 0.15 MB |
+
+Starting `rustc` alone takes 0.3 s here, and leaving out the `rustup` wrapper saves
+only 0.3 s of the total. The goal of 2 seconds from save to live is not realistic
+for handlers on this computer.
