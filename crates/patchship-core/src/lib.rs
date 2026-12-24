@@ -10,3 +10,4 @@ pub mod manifest;
 pub mod path;
 pub mod sign;
 pub mod store;
+pub mod watch;
