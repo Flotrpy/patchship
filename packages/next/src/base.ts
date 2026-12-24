@@ -1,6 +1,11 @@
 import type { Snapshot } from "./snapshot.ts";
 
-/** Replaced at build time by the sources of this deployment, see `index.ts`. */
-const base: Snapshot | null = null;
+/** The sources of one build, and an id that no other build has. */
+export interface Base extends Snapshot {
+  build: string;
+}
 
-export default base as Snapshot | null;
+/** Replaced at build time by the sources of this deployment, see `index.ts`. */
+const base: Base | null = null;
+
+export default base as Base | null;
