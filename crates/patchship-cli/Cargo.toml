@@ -1,0 +1,18 @@
+[package]
+name = "patchship"
+description = "Save-to-live for the React and Next.js site you already have. No full redeploy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "patchship"
+path = "src/main.rs"
+
+[dependencies]
+patchship-core = { path = "../patchship-core", version = "0.1.0" }
