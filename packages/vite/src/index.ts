@@ -73,6 +73,7 @@ export default function patchship(): Plugin[] {
   let outDir = "";
   let available: string[] = [];
   let active = false;
+  let written = false;
   const use = new EnvUse();
   return [
     {
@@ -97,11 +98,16 @@ export default function patchship(): Plugin[] {
         );
         active = !config.build.ssr && config.build.write !== false && !process.env.PATCHSHIP_WORKER;
       },
+      writeBundle() {
+        written = true;
+      },
       closeBundle: {
         order: "post",
         sequential: true,
         async handler() {
-          if (!active) return;
+          // This also runs after a failed build. An error from here would hide
+          // the real one.
+          if (!active || !written) return;
           const manifest = await describeBuild(outDir, use.filter(available));
           await mkdir(join(outDir, FOLDER), { recursive: true });
           await writeFile(join(outDir, FOLDER, "base.json"), JSON.stringify(manifest));

@@ -56,3 +56,12 @@ test("when the whole object is used, only the host's own variables are left out"
   named.scan("import.meta.env.VITE_VERCEL_URL; import.meta.env?.MODE");
   assert.deepEqual(named.filter(available), ["VITE_VERCEL_URL"]);
 });
+
+test("a failed build shows its own error, not one from this plugin", async () => {
+  const broken = buildSite({ "index.html": HTML, "main.js": "import './missing.js'" });
+  await assert.rejects(broken, (error: Error) => {
+    assert.match(error.message, /missing\.js/);
+    assert.doesNotMatch(error.message, /scandir/);
+    return true;
+  });
+});
