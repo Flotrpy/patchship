@@ -5,7 +5,12 @@ import { ConflictError, type Store } from "../src/index.ts";
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** Every adapter runs these tests, so all hosts behave the same. */
-export function storeContract(name: string, open: () => Promise<Store>): void {
+export function storeContract(
+  name: string,
+  open: () => Promise<Store>,
+  /** Why this one cannot show what happens when many saves arrive at once. */
+  noRaces?: string,
+): void {
   test(`${name}: a new store is empty`, async () => {
     const store = await open();
     assert.equal(await store.readPointer(), null);
@@ -41,7 +46,7 @@ export function storeContract(name: string, open: () => Promise<Store>): void {
     assert.equal((await store.readPointer())?.text, "two");
   });
 
-  test(`${name}: of many saves at once, exactly one wins`, async () => {
+  test(`${name}: of many saves at once, exactly one wins`, { skip: noRaces ?? false }, async () => {
     const store = await open();
     const { tag } = await store.movePointer(null, "start");
     const saves = Array.from({ length: 8 }, (_, n) => store.movePointer(tag, `save ${n}`));

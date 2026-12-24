@@ -50,13 +50,19 @@ pub enum FrameworkName {
     Next,
 }
 
+impl From<HostName> for Host {
+    fn from(name: HostName) -> Self {
+        match name {
+            HostName::Vercel => Self::Vercel,
+            HostName::Netlify => Self::Netlify,
+            HostName::Cloudflare => Self::Cloudflare,
+        }
+    }
+}
+
 impl Config {
     pub fn host(&self) -> Host {
-        match self.host {
-            HostName::Vercel => Host::Vercel,
-            HostName::Netlify => Host::Netlify,
-            HostName::Cloudflare => Host::Cloudflare,
-        }
+        self.host.into()
     }
 
     pub fn framework(&self) -> Framework {

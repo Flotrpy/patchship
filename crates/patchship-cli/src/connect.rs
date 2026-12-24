@@ -16,8 +16,9 @@ use crate::ask;
 use crate::config::{
     CONFIG_FILE, Config, FrameworkName, HostName, KEY_VARIABLE, keychain, load_key,
 };
+use crate::host;
 use crate::plan::{self, Change};
-use crate::vercel::{Link, Vercel};
+use crate::prompt;
 
 /// Files that show which host a project already uses.
 const HOST_FILES: &[(&str, HostName)] = &[
@@ -29,6 +30,10 @@ const HOST_FILES: &[(&str, HostName)] = &[
     ("wrangler.json", HostName::Cloudflare),
     ("wrangler.jsonc", HostName::Cloudflare),
 ];
+
+fn host_of(host: HostName) -> patchship_core::change::Host {
+    host.into()
+}
 
 fn detect_host(root: &Path) -> Option<HostName> {
     let mut found: Vec<HostName> = Vec::new();
@@ -46,46 +51,53 @@ fn detect_host(root: &Path) -> Option<HostName> {
 pub fn connect(root: &Path, yes: bool) -> Result<()> {
     let package = plan::package_json(root)?;
     let framework = plan::detect_framework(&package)?;
-    match detect_host(root) {
-        Some(HostName::Vercel) => {}
-        Some(HostName::Netlify | HostName::Cloudflare) => {
-            bail!("PatchShip only supports Vercel so far. Netlify and Cloudflare are planned.")
+    let host = match detect_host(root) {
+        Some(host) => host,
+        None if yes => {
+            bail!("Which host is it? Link the folder first, for example with `vercel link`.")
         }
         None => {
-            if !yes && !ask("Is this site on Vercel?")? {
-                bail!("PatchShip only supports Vercel so far. Netlify and Cloudflare are planned.")
+            let answer = prompt("Which host is this site on: vercel, netlify or cloudflare?")?;
+            match answer.to_lowercase().as_str() {
+                "vercel" => HostName::Vercel,
+                "netlify" => HostName::Netlify,
+                "cloudflare" => HostName::Cloudflare,
+                _ => bail!("PatchShip supports Vercel, Netlify and Cloudflare."),
             }
         }
-    }
-
-    let changes = plan::connect(root, framework)?;
+    };
+    let changes = plan::connect(root, host, framework)?;
     let missing: Vec<&str> = plan::packages(framework)
         .iter()
         .copied()
         .filter(|name| !plan::has_package(&package, name))
         .collect();
 
-    let vercel = Vercel::find(root)?;
-    vercel.log_in()?;
-    let link = match vercel.link() {
-        Some(link) => link,
-        None if yes => bail!("Run `vercel link` first, or leave out --yes."),
-        None => {
-            warn_about_outer_repository(root);
-            vercel.choose_project()?
+    let tool = host::open(host, root)?;
+    let label = tool.label();
+    tool.log_in()?;
+    if tool.project().is_none() {
+        if yes {
+            bail!("Link this folder to its {label} site first, or leave out --yes.");
         }
-    };
+        warn_about_outer_repository(root);
+        tool.choose_project()?;
+    }
+    let project = tool
+        .project()
+        .context("The folder was not linked. Run `patchship connect` again.")?;
 
     let old = Config::load(root).ok();
-    let variables = vercel.variables(&link)?;
-    let has_store = variables.iter().any(|name| name.starts_with("BLOB_"));
+    let variables = tool.variables()?;
+    let new_store = tool.store_to_create(&variables);
     let has_secret = variables.iter().any(|name| name == KEY_VARIABLE);
     // Looked up by project, because the config is only written at the very end.
-    let has_key = keychain(&link.project_id)?
+    let has_key = keychain(&project)?
         .get_password()
         .is_ok_and(|text| UploadKey::parse(&text).is_ok());
 
-    let all_set = changes.is_empty() && missing.is_empty() && has_store && has_secret && has_key;
+    let all_set =
+        changes.is_empty() && missing.is_empty() && new_store.is_none() && has_secret && has_key;
     if all_set
         && let Some(config) = &old
         && is_answering(config)
@@ -94,10 +106,10 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
         return Ok(());
     }
 
-    if all_set && let Some(url) = vercel.site_url(&link)? {
+    if all_set && let Some(url) = tool.site_url()? {
         // Everything but the last step was done before. Maybe that was, too.
         let known = old.as_ref().and_then(|config| config.store.clone());
-        let config = new_config(&link, framework, url, known);
+        let config = new_config(host, &project, framework, url, known);
         if is_answering(&config) {
             return finish(root, &config);
         }
@@ -108,9 +120,9 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
     if !missing.is_empty() {
         println!("  {:<34} {}", "package.json", missing.join(" and "));
     }
-    println!("\nOn Vercel this adds:");
-    if !has_store {
-        println!("  a private Blob store that keeps your saves");
+    println!("\nOn {label} this adds:");
+    if let Some(store) = new_store {
+        println!("  {store}");
     }
     if !(has_secret && has_key) {
         println!("  a secret named {KEY_VARIABLE}, also kept in this computer's keychain");
@@ -126,44 +138,54 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
     plan::apply(root, &changes, true)?;
     install(root, &missing)?;
     let (mut store, handlers) = old.map_or_else(Default::default, |old| (old.store, old.handlers));
-    if !has_store {
-        println!("Creating the Blob store.");
-        store = vercel.create_store(&store_name(root))?;
+    if new_store.is_some() {
+        println!("Creating the store.");
+        store = tool.create_store(&store_name(root))?;
     }
     if has_secret && has_key {
         println!("The upload key is already set up.");
     } else {
         // The keychain needs the address, which a brand-new site does not have
-        // yet. The secret goes to Vercel now, so that the deploy includes it.
+        // yet. The secret goes to the host now, so that the deploy includes it.
         let key = UploadKey::generate()?;
-        vercel.save_secret(KEY_VARIABLE, &key.reveal())?;
-        keychain(&link.project_id)?
+        tool.save_secret(KEY_VARIABLE, &key.reveal())?;
+        keychain(&project)?
             .set_password(&key.reveal())
             .context("The upload key could not be saved in the system keychain.")?;
         println!("The upload key is saved.");
     }
 
     println!("\nThe site needs one last normal deploy, so that it can receive saves.");
-    if !yes && !ask("Run `vercel deploy --prod` now?")? {
+    if let Some(cost) = tool.deploy_cost() {
+        println!("{cost}");
+    }
+    let command = host_of(host).deploy_command();
+    if !yes && !ask(&format!("Run `{command}` now?"))? {
         println!("Run `patchship connect` again when you are ready.");
         return Ok(());
     }
-    vercel.deploy()?;
-    let url = vercel.site_url(&link)?.context(
-        "Vercel does not list an address for this site yet. Run `patchship connect` again.",
+    tool.deploy()?;
+    let url = tool.site_url()?.context(
+        "The host does not list an address for this site yet. Run `patchship connect` again.",
     )?;
-    let mut config = new_config(&link, framework, url, store);
+    let mut config = new_config(host, &project, framework, url, store);
     config.handlers = handlers;
     finish(root, &config)
 }
 
-fn new_config(link: &Link, framework: FrameworkName, url: String, store: Option<String>) -> Config {
+fn new_config(
+    host: HostName,
+    project: &str,
+    framework: FrameworkName,
+    url: String,
+    store: Option<String>,
+) -> Config {
     Config {
         schema: None,
-        host: HostName::Vercel,
+        host,
         framework,
         url,
-        project: Some(link.project_id.clone()),
+        project: Some(project.to_owned()),
         store,
         handlers: BTreeMap::new(),
     }
@@ -201,11 +223,11 @@ fn finish(root: &Path, config: &Config) -> Result<()> {
 
 pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
     let config = Config::load(root)?;
-    let vercel = Vercel::find(root)?;
-    vercel.log_in()?;
-    let link = vercel
-        .link()
-        .context("This folder is not linked to a Vercel site any more.")?;
+    let tool = host::open(config.host, root)?;
+    let label = tool.label();
+    tool.log_in()?;
+    tool.project()
+        .context("This folder is not linked to its site any more.")?;
     let changes = plan::disconnect(root)?;
     let package = plan::package_json(root)?;
     let installed: Vec<&str> = plan::packages(config.framework)
@@ -223,7 +245,7 @@ pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
             installed.join(" and ")
         );
     }
-    println!("\nOn Vercel this removes the secret {KEY_VARIABLE}.");
+    println!("\nOn {label} this removes the secret {KEY_VARIABLE}.");
     println!("Changes that you saved live but did not deploy are only in your files. The site");
     println!("shows them again after the normal deploy at the end.");
     if !yes && !ask("\nDisconnect this site?")? {
@@ -232,16 +254,12 @@ pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
     }
 
     // The secret goes first. If this stops here, the project is still whole.
-    let has_secret = || -> Result<bool> {
-        Ok(vercel
-            .variables(&link)?
-            .iter()
-            .any(|name| name == KEY_VARIABLE))
-    };
+    let has_secret =
+        || -> Result<bool> { Ok(tool.variables()?.iter().any(|name| name == KEY_VARIABLE)) };
     if has_secret()? {
-        vercel.remove_variable(KEY_VARIABLE)?;
+        tool.remove_secret(KEY_VARIABLE)?;
         if has_secret()? {
-            bail!("The secret {KEY_VARIABLE} is still on Vercel, so nothing else was changed.");
+            bail!("The secret {KEY_VARIABLE} is still on {label}, so nothing else was changed.");
         }
     }
     plan::apply(root, &changes, false)?;
@@ -250,19 +268,21 @@ pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
     std::fs::remove_file(root.join(CONFIG_FILE))?;
 
     println!("\nA normal deploy makes the site run without PatchShip.");
-    if yes || ask("Run `vercel deploy --prod` now?")? {
-        vercel.deploy()?;
+    if let Some(cost) = tool.deploy_cost() {
+        println!("{cost}");
+    }
+    let command = config.host().deploy_command();
+    if yes || ask(&format!("Run `{command}` now?"))? {
+        tool.deploy()?;
     } else {
         println!("Until you run it, the site keeps showing the last version you saved.");
     }
     if let Some(store) = &config.store {
-        println!(
-            "\nThe Blob store with your old saves is still there. Deleting it cannot be undone."
-        );
+        println!("\nThe store with your old saves is still there. Deleting it cannot be undone.");
         if yes || !ask("Delete it too?")? {
-            println!("To delete it later: vercel blob delete-store {store}");
+            println!("To delete it later: {}", tool.delete_store_command(store));
         } else {
-            vercel.delete_store(store)?;
+            tool.delete_store(store)?;
         }
     }
     println!("\nDisconnected.");
@@ -272,11 +292,10 @@ pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
 /// The old key stops working as soon as the new deploy is live.
 pub fn rotate_key(root: &Path, yes: bool) -> Result<()> {
     let config = Config::load(root)?;
-    let vercel = Vercel::find(root)?;
-    vercel.log_in()?;
-    vercel
-        .link()
-        .context("This folder is not linked to a Vercel site any more.")?;
+    let tool = host::open(config.host, root)?;
+    tool.log_in()?;
+    tool.project()
+        .context("This folder is not linked to its site any more.")?;
     println!(
         "This replaces the upload key of {} and runs one normal deploy.",
         config.url
@@ -287,8 +306,8 @@ pub fn rotate_key(root: &Path, yes: bool) -> Result<()> {
         return Ok(());
     }
     let key = UploadKey::generate()?;
-    vercel.save_secret(KEY_VARIABLE, &key.reveal())?;
-    vercel.deploy()?;
+    tool.save_secret(KEY_VARIABLE, &key.reveal())?;
+    tool.deploy()?;
     keychain(&config.key_name())?
         .set_password(&key.reveal())
         .context("The new key could not be saved in the system keychain. Run this again.")?;
@@ -308,13 +327,13 @@ fn show_changes(changes: &[Change]) {
     }
 }
 
-/// Vercel offers to connect a Git repository that it finds in any folder above.
+/// Hosts can offer to connect a Git repository that they find in a folder above.
 fn warn_about_outer_repository(root: &Path) {
     let outer = root.ancestors().find(|folder| folder.join(".git").exists());
     if let Some(folder) = outer.filter(|folder| *folder != root) {
         println!(
             "Note: this project is inside another Git repository, {}.\n\
-             If Vercel asks to connect a repository, only say yes if it is the right one.",
+             If you are asked to connect a repository, only say yes if it is the right one.",
             folder.display()
         );
     }

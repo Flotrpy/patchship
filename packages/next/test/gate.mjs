@@ -365,6 +365,8 @@ try {
   }
 
   await gate("pages stay static", async () => {
+    // A save renews the pages once more after 1.5 seconds, on purpose.
+    await new Promise((done) => setTimeout(done, 2_500));
     await (await fetch(SITE)).text();
     const second = await fetch(SITE);
     await second.text();

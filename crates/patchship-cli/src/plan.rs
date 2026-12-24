@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use patchship_core::edit;
 use serde_json::Value;
 
-use crate::config::FrameworkName;
+use crate::config::{FrameworkName, HostName};
 
 pub const MIDDLEWARE: &str = r#"import { handlePage } from "@patchship/gateway/vercel";
 
@@ -25,6 +25,45 @@ pub const FUNCTION: &str = r#"import { handleApi } from "@patchship/gateway/verc
 
 export default { fetch: handleApi };
 "#;
+
+pub const NETLIFY_EDGE: &str = r#"import { handlePage } from "@patchship/gateway/netlify-edge";
+
+// Runs for pages only. Files with an extension go straight to the host.
+export const config = {
+  path: "/*",
+  excludedPath: ["/_patchship/*", "/api/*", "/assets/*", "/.netlify/*"],
+};
+
+export default (request: Request, context: { deploy: { id: string } }) => {
+  const { pathname } = new URL(request.url);
+  if (/\.(?!html$)[a-z0-9]+$/i.test(pathname)) return undefined;
+  return handlePage(request, context, { singlePage: SINGLE_PAGE });
+};
+"#;
+
+pub const NETLIFY_FUNCTION: &str = r#"import { handleApi } from "@patchship/gateway/netlify";
+
+// Files of the last deploy are answered first, and without this function.
+export const config = {
+  path: ["/_patchship/*", "/assets/*", "/api/:name"],
+  preferStatic: true,
+};
+
+export default handleApi;
+"#;
+
+pub const WORKER: &str = r#"import { createWorker } from "@patchship/gateway/cloudflare";
+
+export { PatchShipStore } from "@patchship/gateway/cloudflare";
+
+export default createWorker({ singlePage: SINGLE_PAGE });
+"#;
+
+const WORKER_PATH: &str = "patchship-worker.ts";
+const WRANGLER_CONFIGS: &[&str] = &["wrangler.jsonc", "wrangler.json"];
+
+const EDGE_PATH: &str = "netlify/edge-functions/patchship-page.ts";
+const FUNCTION_PATH: &str = "netlify/functions/patchship.ts";
 
 pub const ROUTE: &str =
     "export { DELETE, GET, PATCH, POST, PUT } from \"@patchship/next/server\";\n";
@@ -105,7 +144,7 @@ pub fn packages(framework: FrameworkName) -> &'static [&'static str] {
 }
 
 /// Everything `connect` does to the project's files, without `patchship.json`.
-pub fn connect(root: &Path, framework: FrameworkName) -> Result<Vec<Change>> {
+pub fn connect(root: &Path, host: HostName, framework: FrameworkName) -> Result<Vec<Change>> {
     let mut changes = Vec::new();
     let mut add = |path: &str, after: String, what: &'static str| {
         let before = read(root, path);
@@ -120,6 +159,66 @@ pub fn connect(root: &Path, framework: FrameworkName) -> Result<Vec<Change>> {
     };
     let ignored = edit::add_ignore(&read(root, ".gitignore").unwrap_or_default(), IGNORED);
     match framework {
+        FrameworkName::Vite if host == HostName::Netlify => {
+            let config = first_existing(root, VITE_CONFIGS)
+                .context("There is no vite.config file. Create one with a `plugins` list first.")?;
+            let source = read(root, &config).unwrap_or_default();
+            add(
+                &config,
+                edit::add_vite_plugin(&config, &source)?,
+                "adds the PatchShip plugin",
+            );
+            let edge =
+                NETLIFY_EDGE.replace("SINGLE_PAGE", &netlify_answers_every_page(root).to_string());
+            add(EDGE_PATH, edge, "shows visitors the live version of a page");
+            add(
+                FUNCTION_PATH,
+                NETLIFY_FUNCTION.to_owned(),
+                "receives your saves and serves new files",
+            );
+        }
+        FrameworkName::Next if host == HostName::Netlify => {
+            bail!("PatchShip does not support Next.js on Netlify yet. Vite + React works there.")
+        }
+        FrameworkName::Vite if host == HostName::Cloudflare => {
+            let config = first_existing(root, VITE_CONFIGS)
+                .context("There is no vite.config file. Create one with a `plugins` list first.")?;
+            let source = read(root, &config).unwrap_or_default();
+            add(
+                &config,
+                edit::add_vite_plugin(&config, &source)?,
+                "adds the PatchShip plugin",
+            );
+            if root.join("wrangler.toml").is_file() {
+                bail!(
+                    "PatchShip needs wrangler.jsonc instead of wrangler.toml. Wrangler reads both, and Cloudflare recommends wrangler.jsonc."
+                );
+            }
+            let wrangler = first_existing(root, WRANGLER_CONFIGS).context(
+                "There is no wrangler.jsonc. Cloudflare Pages sites have to move to Workers first, \
+                 which PatchShip never does by itself.",
+            )?;
+            let source = read(root, &wrangler).unwrap_or_default();
+            let single_page = source.contains("single-page-application")
+                || read(root, WORKER_PATH)
+                    .is_some_and(|worker| worker.contains("singlePage: true"));
+            add(
+                &wrangler,
+                edit::add_worker(&wrangler, &source, single_page)?,
+                "puts the PatchShip Worker in front of your files",
+            );
+            let worker = WORKER.replace("SINGLE_PAGE", &single_page.to_string());
+            add(
+                WORKER_PATH,
+                worker,
+                "shows visitors the live version and receives your saves",
+            );
+        }
+        FrameworkName::Next if host == HostName::Cloudflare => {
+            bail!(
+                "Cloudflare does not let a Worker run code that arrives later, so Next.js cannot be updated live there."
+            )
+        }
         FrameworkName::Vite => {
             let config = first_existing(root, VITE_CONFIGS)
                 .context("There is no vite.config file. Create one with a `plugins` list first.")?;
@@ -209,6 +308,25 @@ pub fn connect(root: &Path, framework: FrameworkName) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// Whether unknown addresses are answered by `index.html`, by either of the two
+/// files that Netlify reads.
+fn netlify_answers_every_page(root: &Path) -> bool {
+    let redirects = ["_redirects", "public/_redirects"]
+        .iter()
+        .filter_map(|path| read(root, path));
+    let in_redirects = redirects.into_iter().any(|text| {
+        text.lines().any(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            matches!(parts[..], ["/*", "/index.html" | "/", status, ..] if status.starts_with("200"))
+        })
+    });
+    let toml = read(root, "netlify.toml")
+        .unwrap_or_default()
+        .replace([' ', '\''], "")
+        .replace('"', "");
+    in_redirects || (toml.contains("from=/*") && toml.contains("to=/index.html"))
+}
+
 /// Whether unknown addresses are answered by `index.html`.
 fn answers_every_page(vercel_json: &str) -> bool {
     serde_json::from_str::<Value>(vercel_json).is_ok_and(|json| {
@@ -272,6 +390,24 @@ pub fn disconnect(root: &Path) -> Result<Vec<Change>> {
         if read(root, "middleware.ts") == Some(MIDDLEWARE.replace("SINGLE_PAGE", value)) {
             set("middleware.ts", None, "removes the PatchShip middleware");
         }
+    }
+    for value in ["true", "false"] {
+        if read(root, EDGE_PATH) == Some(NETLIFY_EDGE.replace("SINGLE_PAGE", value)) {
+            set(EDGE_PATH, None, "removes the PatchShip edge function");
+        }
+    }
+    for value in ["true", "false"] {
+        if read(root, WORKER_PATH) == Some(WORKER.replace("SINGLE_PAGE", value)) {
+            if let Some(config) = first_existing(root, WRANGLER_CONFIGS) {
+                let source = read(root, &config).unwrap_or_default();
+                let plain = edit::remove_worker(&source, value == "true");
+                set(&config, Some(plain), "removes the PatchShip Worker");
+            }
+            set(WORKER_PATH, None, "removes the PatchShip Worker");
+        }
+    }
+    if read(root, FUNCTION_PATH).as_deref() == Some(NETLIFY_FUNCTION) {
+        set(FUNCTION_PATH, None, "removes the PatchShip function");
     }
     if read(root, "api/patchship.ts").as_deref() == Some(FUNCTION) {
         set("api/patchship.ts", None, "removes the PatchShip function");
@@ -425,11 +561,13 @@ mod tests {
                 let root = dir.path();
                 let before = all_files(root);
                 let framework = detect_framework(&package_json(root).unwrap()).unwrap();
-                let changes = connect(root, framework).unwrap();
+                let changes = connect(root, HostName::Vercel, framework).unwrap();
                 assert_eq!(changes.len(), count, "{changes:?}");
                 apply(root, &changes, with_backup).unwrap();
                 assert!(
-                    connect(root, framework).unwrap().is_empty(),
+                    connect(root, HostName::Vercel, framework)
+                        .unwrap()
+                        .is_empty(),
                     "connecting twice changes nothing"
                 );
 
@@ -453,7 +591,12 @@ mod tests {
     fn later_edits_by_the_user_survive_disconnect() {
         let dir = project(VITE);
         let root = dir.path();
-        apply(root, &connect(root, FrameworkName::Vite).unwrap(), true).unwrap();
+        apply(
+            root,
+            &connect(root, HostName::Vercel, FrameworkName::Vite).unwrap(),
+            true,
+        )
+        .unwrap();
         let config = root.join("vite.config.ts");
         let edited = fs::read_to_string(&config)
             .unwrap()
@@ -471,7 +614,7 @@ mod tests {
     fn an_existing_middleware_is_never_replaced() {
         let dir = project(VITE);
         fs::write(dir.path().join("middleware.ts"), "export default () => {};").unwrap();
-        let error = connect(dir.path(), FrameworkName::Vite)
+        let error = connect(dir.path(), HostName::Vercel, FrameworkName::Vite)
             .unwrap_err()
             .to_string();
         assert!(
@@ -488,7 +631,7 @@ mod tests {
                 Some(text) => fs::write(dir.path().join("vercel.json"), text).unwrap(),
                 None => fs::remove_file(dir.path().join("vercel.json")).unwrap(),
             }
-            let changes = connect(dir.path(), FrameworkName::Vite).unwrap();
+            let changes = connect(dir.path(), HostName::Vercel, FrameworkName::Vite).unwrap();
             let change = changes
                 .into_iter()
                 .find(|change| change.path == "middleware.ts")
@@ -501,12 +644,44 @@ mod tests {
     }
 
     #[test]
+    fn netlify_gets_its_own_files_and_loses_them_again() {
+        let dir = project(&[
+            VITE[0],
+            VITE[1],
+            VITE[4],
+            ("public/_redirects", "/* /index.html 200\n"),
+        ]);
+        let root = dir.path();
+        let before = all_files(root);
+        let changes = connect(root, HostName::Netlify, FrameworkName::Vite).unwrap();
+        assert_eq!(changes.len(), 4, "{changes:?}");
+        apply(root, &changes, false).unwrap();
+        assert!(read(root, EDGE_PATH).unwrap().contains("singlePage: true"));
+        apply(root, &disconnect(root).unwrap(), false).unwrap();
+        let mut after = all_files(root);
+        after.insert(".gitignore".into(), before[".gitignore"].clone());
+        assert_eq!(after, before);
+
+        fs::remove_file(root.join("public/_redirects")).unwrap();
+        assert!(!netlify_answers_every_page(root));
+        fs::write(
+            root.join("netlify.toml"),
+            "[[redirects]]\nfrom = \"/*\"\nto = \"/index.html\"\nstatus = 200\n",
+        )
+        .unwrap();
+        assert!(netlify_answers_every_page(root));
+        assert!(connect(root, HostName::Netlify, FrameworkName::Next).is_err());
+    }
+
+    #[test]
     fn explains_projects_that_are_not_supported() {
         let error = |files| {
             let dir = project(files);
             let package = package_json(dir.path());
             package
-                .and_then(|package| connect(dir.path(), detect_framework(&package)?).map(drop))
+                .and_then(|package| {
+                    connect(dir.path(), HostName::Vercel, detect_framework(&package)?).map(drop)
+                })
                 .unwrap_err()
                 .to_string()
         };

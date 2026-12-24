@@ -209,3 +209,25 @@ The page-load benchmark first sent 200 quick requests to two test sites. Vercel'
 protection then asked every program to prove that it is human, for about 20 minutes. The
 protection was left alone and the test was slowed down. The same thing can happen to a
 user who turns on Attack Mode, so the command recognizes that answer and explains it.
+
+## 23. Cloudflare: always fresh, but no new code
+
+A Durable Object with SQLite holds the pointer and the packs. It runs in one place, so every
+visitor sees a save at once: 0 old answers in 12 checks right after a save, where Vercel's
+caches needed up to two seconds.
+
+Workers do not allow `eval` or compiling WebAssembly. So Next.js and handlers cannot be updated
+live there, and the command refuses them.
+
+Two settings that look right are wrong. With `not_found_handling`, Cloudflare answers a request
+for a new script with the old page. And paths excluded from `run_worker_first` never reach the
+Worker, not even when the file is missing. The Worker therefore runs first only for `/`, gets
+everything that Cloudflare does not have, and answers unknown addresses itself.
+
+This also showed that `status --check` only looked at the page. It passed a site whose scripts
+were missing. It now loads the scripts too.
+
+## 24. Netlify is written but not claimed
+
+Its adapter passes the store tests against Netlify's local server, except for many saves at
+once, which that server cannot show. Until it ran on a real site, the support table says so.

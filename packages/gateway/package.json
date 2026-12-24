@@ -25,6 +25,21 @@
       "patchship-source": "./src/vercel.ts",
       "types": "./dist/vercel.d.ts",
       "default": "./dist/vercel.js"
+    },
+    "./netlify": {
+      "patchship-source": "./src/netlify.ts",
+      "types": "./dist/netlify.d.ts",
+      "default": "./dist/netlify.js"
+    },
+    "./netlify-edge": {
+      "patchship-source": "./src/netlify-edge.ts",
+      "types": "./dist/netlify-edge.d.ts",
+      "default": "./dist/netlify-edge.js"
+    },
+    "./cloudflare": {
+      "patchship-source": "./src/cloudflare.ts",
+      "types": "./dist/cloudflare.d.ts",
+      "default": "./dist/cloudflare.js"
     }
   },
   "scripts": {
@@ -34,5 +49,8 @@
   "dependencies": {
     "@patchship/store": "workspace:^",
     "@vercel/functions": "^4.0.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1"
   }
 }
