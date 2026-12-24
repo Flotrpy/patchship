@@ -1,9 +1,16 @@
-import { activeVersion, type FileIndex, fileIndex, parseState } from "@patchship/gateway";
+import {
+  activeVersion,
+  type FileIndex,
+  fileIndex,
+  parseState,
+  previewVersion,
+} from "@patchship/gateway";
 import base from "@patchship/next/base";
 import type { Store } from "@patchship/store";
 import { LocalStore } from "@patchship/store/local";
 import { VercelBlobStore } from "@patchship/store/vercel";
 import { unstable_cache } from "next/cache";
+import { draftMode } from "next/headers";
 import { DOCUMENT, type PatchDocument } from "./document.ts";
 
 /** Every page that can show a live version carries this tag. A push renews it. */
@@ -26,12 +33,12 @@ export function openStore(): Store {
 export const deployment = (): string =>
   process.env.VERCEL_DEPLOYMENT_ID ?? base?.build ?? "unknown";
 
-async function loadLive(): Promise<LiveDocument | null> {
+async function load(find: typeof activeVersion): Promise<LiveDocument | null> {
   const store = openStore();
   const pointer = await store.readPointer();
   if (!pointer) return null;
   const state = parseState(pointer.text);
-  const version = activeVersion(state, deployment());
+  const version = find(state, deployment());
   if (!version) return null;
   const packs = new Map<string, Promise<Uint8Array | null>>();
   const read = async (path: string): Promise<string> => {
@@ -60,6 +67,9 @@ async function loadLive(): Promise<LiveDocument | null> {
 /** Costs one store read per push and page, not per visit. */
 export async function readLive(): Promise<LiveDocument | null> {
   try {
+    // Only a signed link turns draft mode on. Pages stay static without it.
+    if ((await draftMode()).isEnabled) return await load(previewVersion);
+    const loadLive = () => load(activeVersion);
     return await unstable_cache(loadLive, ["patchship-live", deployment()], { tags: [LIVE_TAG] })();
   } catch (error) {
     // The site must keep working when the store does not.
