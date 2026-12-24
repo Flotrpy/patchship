@@ -48,7 +48,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px } th, td { paddi
   <header><h3>Body (Markdown)</h3><span class="count"></span><button type="button">Copy</button></header>
   <pre>**PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.**
 
-It is built for React and Next.js. You save a file, press Ctrl+R on your live site, and see the change. API handlers in Rust and Go update the same way. It also covers the usual web files: JavaScript, TypeScript, HTML, CSS, JSON, Markdown, images and fonts. It is tested on Vercel so far.
+It is built for React and Next.js. You save a file, press Ctrl+R on your live site, and see the change. API handlers in Rust and Go update the same way. It also covers the usual web files: JavaScript, TypeScript, HTML, CSS, JSON, Markdown, images and fonts. It is tested on Vercel and Cloudflare Workers.
 
 Code, data and every result: https://github.com/Flotrpy/patchship
 
@@ -63,7 +63,7 @@ I gave myself three rules: no budget at all, the site stays where it is, and no 
 ## How it works
 
 - A watcher written in Rust sees the save and works out what it reaches.
-- Only that is built. New files go to the storage of your own Vercel account.
+- Only that is built. New files go to the storage of your own host.
 - A check makes sure that each changed page has all of its files.
 - One write moves a pointer to the new version. The next reload shows it.
 
@@ -73,16 +73,17 @@ Next.js was the hard part. A build plugin puts a small boundary around each clie
 
 ## First results
 
-From pressing save until a reload of the real site shows the change, on Vercel's free plan:
+From pressing save until a reload of the real site shows the change, on free plans. The host is Vercel unless the row says otherwise:
 
 | | PatchShip, median | PatchShip, p95 | Full deploy, median |
 | --- | --- | --- | --- |
 | Vite + React | 0.96 s | 1.23 s | 17.56 s |
+| Vite + React on Cloudflare | 0.52 s | 0.60 s | 11.73 s |
 | Next.js App Router | 0.61 s | 0.87 s | 14.29 s |
 | Rust handler | 1.50 s | 1.63 s | not measured |
 | Go handler | 1.91 s | 2.10 s | not measured |
 
-That is 50 saves for each row and 10 deploys for each of the first two. My goals were 1 second for Vite and 2 seconds for the rest. All four met them in the middle case. At p95, Vite and Go were a little over.
+That is 50 saves for each row and 10 deploys for each of the first three. My goals were 1 second for Vite and 2 seconds for the rest. All four met them in the middle case. At p95, Vite and Go were a little over.
 
 I also asked whether Rust makes the tool faster at all, so I wrote the same scan in Node.js with the same parser. On 10,000 files, the first scan took 2.35 s in Rust and 6.84 s in Node.js. With a warm cache it was 1.21 s against 1.26 s. For one saved file it was 30 ms against 18 ms, so there Node.js was quicker. Rust helps once, at the start.
 
@@ -95,7 +96,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 ## Where it went wrong
 
 1. **The cache purge that was not instant.** My first design kept the live version in the CDN and cleared it after each save. Under load, 150 of 1,324 page loads still got the old page, up to about 2.5 seconds later. I had been ready to call it instant.
-2. **The second cache was no better.** Vercel's Runtime Cache gave 146 old pages in 1,677 loads. In the end, my own browser gets a signed cookie and reads the storage directly: 0 of 1,024. Other visitors to Vite sites are up to about two seconds behind, and the tool says so.
+2. **The second cache was no better.** Vercel's Runtime Cache gave 146 old pages in 1,677 loads. In the end, my own browser gets a signed cookie and reads the storage directly: 0 of 1,024. Other visitors to Vite sites on Vercel are up to about two seconds behind, and the tool says so. On Cloudflare, everybody sees a save at once.
 3. **The second save always failed.** Blob marks the tag of a compressed file as weak, and a conditional write refuses that form. My local tests used files too small to be compressed.
 4. **The page that waited forever.** In Next.js, if the script with the new code was missing, the page never became usable. Now it gives up and shows the deployed version.
 5. **The test that passed until I ran it twice.** Two builds of the same code shared an id, so the second one picked up the live version of the first.
@@ -110,7 +111,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 
 ## Honest limits
 
-- It works on Vercel. Netlify and Cloudflare are planned.
+- It works on Vercel, and for Vite sites on Cloudflare Workers. Workers cannot run code that arrives later, so Next.js and handlers are out there. Netlify is written but not tested on a real site.
 - Next.js server components, server actions and route handlers still need a normal deploy. So do new npm packages, environment variables and config. PatchShip names the reason and prints the command.
 - All times are from one computer, one network and small sample apps. A large app builds more slowly.
 - One of the ten Next.js deploys took 30.68 s. I kept it in the data. Three sets were spoiled when my computer went to sleep, so I measured those again from the start and wrote that down.
@@ -119,7 +120,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 
 ## Try it
 
-You need a site on Vercel and Node.js.
+You need a site on Vercel or Cloudflare Workers, and Node.js.
 
 ```bash
 npx patchship connect
@@ -141,7 +142,7 @@ cover_image: {{IMG}}/logo.gif
 
 **PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.**
 
-It is built for React and Next.js. You save a file, press Ctrl+R on your live site, and see the change. API handlers in Rust and Go update the same way. It also covers the usual web files: JavaScript, TypeScript, HTML, CSS, JSON, Markdown, images and fonts. It is tested on Vercel so far.
+It is built for React and Next.js. You save a file, press Ctrl+R on your live site, and see the change. API handlers in Rust and Go update the same way. It also covers the usual web files: JavaScript, TypeScript, HTML, CSS, JSON, Markdown, images and fonts. It is tested on Vercel and Cloudflare Workers.
 
 Code, data and every result: https://github.com/Flotrpy/patchship
 
@@ -156,7 +157,7 @@ I gave myself three rules: no budget at all, the site stays where it is, and no 
 ## How it works
 
 - A watcher written in Rust sees the save and works out what it reaches.
-- Only that is built. New files go to the storage of your own Vercel account.
+- Only that is built. New files go to the storage of your own host.
 - A check makes sure that each changed page has all of its files.
 - One write moves a pointer to the new version. The next reload shows it.
 
@@ -166,16 +167,17 @@ Next.js was the hard part. A build plugin puts a small boundary around each clie
 
 ## First results
 
-From pressing save until a reload of the real site shows the change, on Vercel's free plan:
+From pressing save until a reload of the real site shows the change, on free plans. The host is Vercel unless the row says otherwise:
 
 | | PatchShip, median | PatchShip, p95 | Full deploy, median |
 | --- | --- | --- | --- |
 | Vite + React | 0.96 s | 1.23 s | 17.56 s |
+| Vite + React on Cloudflare | 0.52 s | 0.60 s | 11.73 s |
 | Next.js App Router | 0.61 s | 0.87 s | 14.29 s |
 | Rust handler | 1.50 s | 1.63 s | not measured |
 | Go handler | 1.91 s | 2.10 s | not measured |
 
-That is 50 saves for each row and 10 deploys for each of the first two. My goals were 1 second for Vite and 2 seconds for the rest. All four met them in the middle case. At p95, Vite and Go were a little over.
+That is 50 saves for each row and 10 deploys for each of the first three. My goals were 1 second for Vite and 2 seconds for the rest. All four met them in the middle case. At p95, Vite and Go were a little over.
 
 I also asked whether Rust makes the tool faster at all, so I wrote the same scan in Node.js with the same parser. On 10,000 files, the first scan took 2.35 s in Rust and 6.84 s in Node.js. With a warm cache it was 1.21 s against 1.26 s. For one saved file it was 30 ms against 18 ms, so there Node.js was quicker. Rust helps once, at the start.
 
@@ -188,7 +190,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 ## Where it went wrong
 
 1. **The cache purge that was not instant.** My first design kept the live version in the CDN and cleared it after each save. Under load, 150 of 1,324 page loads still got the old page, up to about 2.5 seconds later. I had been ready to call it instant.
-2. **The second cache was no better.** Vercel's Runtime Cache gave 146 old pages in 1,677 loads. In the end, my own browser gets a signed cookie and reads the storage directly: 0 of 1,024. Other visitors to Vite sites are up to about two seconds behind, and the tool says so.
+2. **The second cache was no better.** Vercel's Runtime Cache gave 146 old pages in 1,677 loads. In the end, my own browser gets a signed cookie and reads the storage directly: 0 of 1,024. Other visitors to Vite sites on Vercel are up to about two seconds behind, and the tool says so. On Cloudflare, everybody sees a save at once.
 3. **The second save always failed.** Blob marks the tag of a compressed file as weak, and a conditional write refuses that form. My local tests used files too small to be compressed.
 4. **The page that waited forever.** In Next.js, if the script with the new code was missing, the page never became usable. Now it gives up and shows the deployed version.
 5. **The test that passed until I ran it twice.** Two builds of the same code shared an id, so the second one picked up the live version of the first.
@@ -203,7 +205,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 
 ## Honest limits
 
-- It works on Vercel. Netlify and Cloudflare are planned.
+- It works on Vercel, and for Vite sites on Cloudflare Workers. Workers cannot run code that arrives later, so Next.js and handlers are out there. Netlify is written but not tested on a real site.
 - Next.js server components, server actions and route handlers still need a normal deploy. So do new npm packages, environment variables and config. PatchShip names the reason and prints the command.
 - All times are from one computer, one network and small sample apps. A large app builds more slowly.
 - One of the ten Next.js deploys took 30.68 s. I kept it in the data. Three sets were spoiled when my computer went to sleep, so I measured those again from the start and wrote that down.
@@ -212,7 +214,7 @@ I also asked whether Rust makes the tool faster at all, so I wrote the same scan
 
 ## Try it
 
-You need a site on Vercel and Node.js.
+You need a site on Vercel or Cloudflare Workers, and Node.js.
 
 ```bash
 npx patchship connect
@@ -229,11 +231,11 @@ If it breaks on your project, please open an issue. That is the most useful thin
 
 PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.
 
-Save, press Ctrl+R on the live site, see it. Rust and Go handlers too. Tested on Vercel.</pre>
+Save, press Ctrl+R on the live site, see it. Rust and Go handlers too. Tested on Vercel and Cloudflare.</pre>
 </section><p class="note">Attach: demo.gif</p>
 <section class="block" data-limit="280">
   <header><h3>2/5 How it works</h3><span class="count"></span><button type="button">Copy</button></header>
-  <pre>It works out what a save reaches, builds only that, and puts the new files into your own Vercel storage. Then one write moves the live pointer.
+  <pre>It works out what a save reaches, builds only that, and puts the new files into your own host's storage. Then one write moves the live pointer.
 
 It also covers the usual web files: JS, TS, HTML, CSS, JSON, Markdown, images and fonts.</pre>
 </section>
@@ -241,19 +243,19 @@ It also covers the usual web files: JS, TS, HTML, CSS, JSON, Markdown, images an
   <header><h3>3/5 The numbers</h3><span class="count"></span><button type="button">Copy</button></header>
   <pre>Save to visible on the real site, median of 50 saves:
 
-Vite + React: 0.96 s
+Vite + React: 0.96 s on Vercel, 0.52 s on Cloudflare
 Next.js 16.5.3: 0.61 s
 
-The same change with vercel deploy --prod, median of 10:
+The same change with a full deploy, median of 10:
 
-Vite + React: 17.56 s
+Vite + React: 17.56 s and 11.73 s
 Next.js: 14.29 s</pre>
 </section>
 <section class="block" data-limit="280">
   <header><h3>4/5 What surprised me</h3><span class="count"></span><button type="button">Copy</button></header>
   <pre>A purged cache is not an empty cache. In my first design, 150 of 1,324 page loads still got the old page after a save.
 
-Now your own browser sees a save at once. Other visitors to Vite sites follow within about 2 seconds.</pre>
+Now your own browser sees a save at once. On Vercel, visitors to Vite sites follow within about 2 seconds.</pre>
 </section>
 <section class="block" data-limit="280">
   <header><h3>5/5 The catch</h3><span class="count"></span><button type="button">Copy</button></header>
@@ -264,11 +266,11 @@ https://github.com/Flotrpy/patchship</pre>
 </section></div><div role="tabpanel" id="bluesky" aria-labelledby="tab-bluesky" hidden>
 <section class="block" data-limit="300">
   <header><h3>Post</h3><span class="count"></span><button type="button">Copy</button></header>
-  <pre>Small edits should not cost a full deploy.
+  <pre>Small edits should not cost a deploy.
 
 PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.
 
-Vite + React: 0.96 s from save to live, 17.56 s for a deploy. Rust and Go handlers too. Tested on Vercel.
+Vite + React: 0.96 s from save to live, 17.56 s for a deploy. Rust and Go handlers too. Tested on Vercel and Cloudflare.
 
 https://github.com/Flotrpy/patchship</pre>
 </section></div><div role="tabpanel" id="linkedin" aria-labelledby="tab-linkedin" hidden>
@@ -278,13 +280,13 @@ https://github.com/Flotrpy/patchship</pre>
 
 So I built PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.
 
-You save a file, press Ctrl+R on your live site, and see the change. It is built for React and Next.js, and API handlers written in Rust or Go update the same way. It also covers the usual web files, such as CSS, images and Markdown. The site stays on your own Vercel account.
+You save a file, press Ctrl+R on your live site, and see the change. It is built for React and Next.js, and API handlers written in Rust or Go update the same way. It also covers the usual web files, such as CSS, images and Markdown. The site stays on your own Vercel or Cloudflare account.
 
 I measured it on real sites on Vercel's free plan. For Vite + React, a save was visible after 0.96 s in the middle case. The same change took 17.56 s with a full deploy. For Next.js it was 0.61 s and 14.29 s. That is 50 saves and 10 deploys each, and every single run is in the repository.
 
 The most useful lesson was about caches. My first design cleared the cache after each save, and I was ready to call it instant. Then I measured it with visitors on the site: 150 of 1,324 page loads still got the old page. I had to change the design, and the README now says exactly who sees a change when.
 
-It has clear limits. Next.js server components, new npm packages and environment variables still need a normal deploy, and it works on Vercel only so far. Tested with Next.js 16.5.3, React 19.3.1 and Vite 8.4.5.
+It has clear limits. Next.js server components, new npm packages and environment variables still need a normal deploy, and Next.js works on Vercel only. Tested with Next.js 16.5.3, React 19.3.1 and Vite 8.4.5.
 
 It is open source under the MIT license: https://github.com/Flotrpy/patchship
 
@@ -302,25 +304,25 @@ It is open source under the MIT license: https://github.com/Flotrpy/patchship
   <header><h3>First comment</h3><span class="count"></span><button type="button">Copy</button></header>
   <pre>PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.
 
-I wanted small edits to stop costing a full build and a deploy. You save, press Ctrl+R on the live site, and see the change. It is built for React and Next.js, Rust and Go API handlers update the same way, and it covers the usual web files. It is tested on Vercel.
+I wanted small edits to stop costing a full build and a deploy. You save, press Ctrl+R on the live site, and see the change. It is built for React and Next.js, Rust and Go API handlers update the same way, and it covers the usual web files. It is tested on Vercel and, for Vite sites, Cloudflare Workers.
 
-How it works: a Rust command finds what a save reaches and builds only that. New files go to your own Vercel Blob store, and one conditional write moves a pointer. For Next.js, a build plugin puts a boundary around client components. The root layout picks the version once per page, so the server and the browser render the same one. Pages stay static.
+How it works: a Rust command finds what a save reaches and builds only that. New files go to your own host's storage, and one conditional write moves a pointer. For Next.js, a build plugin puts a boundary around client components. The root layout picks the version once per page, so the server and the browser render the same one. Pages stay static.
 
 Median from save to visible on a real site, 50 saves each: Vite + React 0.96 s, Next.js 16.5.3 0.61 s. The same change with &quot;vercel deploy --prod&quot;, 10 runs each: 17.56 s and 14.29 s. Rust and Go handlers take 1.50 s and 1.91 s, mostly compiling. All raw runs are in bench/results.
 
-Caveats: Next.js server components, server actions, new packages and environment variables still need a normal deploy. On Vite sites, visitors other than you can be about two seconds behind, because neither of Vercel's caches I tried updates everywhere at once. The numbers come from one computer and small apps. What you save live is not committed, and your next deploy replaces it.
+Caveats: Next.js server components, server actions, new packages and environment variables still need a normal deploy. On Vite sites on Vercel, visitors other than you can be about two seconds behind, because neither of Vercel's caches I tried updates everywhere at once. The numbers come from one computer and small apps. What you save live is not committed, and your next deploy replaces it.
 
 I would especially like to hear where the Next.js part breaks on real apps.</pre>
 </section></div><div role="tabpanel" id="reddit" aria-labelledby="tab-reddit" hidden><p class="note">Check the subreddit's rules on self-promotion first. Many want you to take part before you post your own project.</p>
 <section class="block" data-limit="300">
   <header><h3>Title for r/reactjs</h3><span class="count"></span><button type="button">Copy</button></header>
-  <pre>I built an open-source tool that ships a saved React or Next.js component to your live Vercel site without a full redeploy</pre>
+  <pre>I built an open-source tool that ships a saved React or Next.js component to your live site without a full redeploy</pre>
 </section>
 <section class="block" data-limit="">
   <header><h3>Body</h3><span class="count"></span><button type="button">Copy</button></header>
   <pre>Small edits should not cost a full build or a deploy, so I made PatchShip: Save-to-live for the React and Next.js site you already have. No full redeploy.
 
-You save, press Ctrl+R on the live site, and see it. It is built for React and Next.js. Rust and Go API handlers work too, and so do the usual web files. It is tested on Vercel.
+You save, press Ctrl+R on the live site, and see it. It is built for React and Next.js. Rust and Go API handlers work too, and so do the usual web files. It is tested on Vercel, and on Cloudflare Workers for Vite sites.
 
 **The part that may interest this subreddit: hydration.** A build plugin puts a boundary around each export of a &quot;use client&quot; module. A save compiles the changed modules, plus whatever imports them up to the next boundary. The new code uses the React instance and contexts that are already on the page. The root layout reads the version once and passes it down as context, so the server and the browser always agree. If the new code has not arrived yet, the boundary suspends and React keeps the server's HTML.
 
@@ -331,7 +333,7 @@ I test that with a production build in a real browser: props, state, new hooks, 
 - Vite + React: 0.96 s from save to visible, 17.56 s with a full deploy
 - Next.js 16.5.3: 0.61 s and 14.29 s
 
-**What it cannot do:** server components, server actions, route handlers, new npm packages and environment variables need a normal deploy. The Pages Router is not supported. Visitors to Vite sites can be about two seconds behind you.
+**What it cannot do:** server components, server actions, route handlers, new npm packages and environment variables need a normal deploy. The Pages Router is not supported. Visitors to Vite sites on Vercel can be about two seconds behind you.
 
 MIT license, with all raw data: https://github.com/Flotrpy/patchship
 

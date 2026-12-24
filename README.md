@@ -72,6 +72,7 @@ host is Vercel unless the row says otherwise:
 
 | | PatchShip, median | PatchShip, p95 | A full deploy, median |
 | --- | --- | --- | --- |
+| Vite + React on Cloudflare | 0.52 s (50 runs) | 0.60 s | 11.73 s (10 runs) |
 | Vite + React | 0.96 s (50 runs) | 1.23 s | 17.56 s (10 runs) |
 | Next.js App Router | 0.61 s (50 runs) | 0.87 s | 14.29 s (10 runs) |
 | Rust handler | 1.50 s (50 runs) | 1.63 s | not measured |
