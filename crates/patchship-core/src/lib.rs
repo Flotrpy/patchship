@@ -8,6 +8,7 @@ pub mod imports;
 pub mod index;
 pub mod manifest;
 pub mod path;
+pub mod project;
 pub mod sign;
 pub mod store;
 pub mod watch;
