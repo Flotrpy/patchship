@@ -57,7 +57,7 @@ export default function patchship(): Plugin {
       outDir = resolve(config.root, config.build.outDir);
       const prefixes = [config.envPrefix ?? "VITE_"].flat();
       env = Object.keys(config.env).filter((name) => prefixes.some((p) => name.startsWith(p)));
-      active = !config.build.ssr && config.build.write !== false;
+      active = !config.build.ssr && config.build.write !== false && !process.env.PATCHSHIP_WORKER;
     },
     closeBundle: {
       order: "post",
