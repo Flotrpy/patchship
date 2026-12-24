@@ -1,0 +1,170 @@
+//! Talks to the gateway on the user's own site.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use patchship_core::hash::ContentHash;
+use patchship_core::manifest::{FileInfo, Tree};
+use patchship_core::path::RelPath;
+use patchship_core::sign::{Request, UploadKey, nonce};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+pub struct Api {
+    agent: ureq::Agent,
+    url: String,
+    host: String,
+    key: UploadKey,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Base {
+    pub id: ContentHash,
+    pub files: BTreeMap<RelPath, FileInfo>,
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
+impl Base {
+    pub fn tree(&self) -> Tree {
+        Tree(self.files.clone())
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Usage {
+    pub saves: u64,
+    pub writes: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct VersionInfo {
+    pub id: String,
+    pub at: u64,
+    pub deployment: String,
+    pub sources: Vec<RelPath>,
+    pub changed: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Status {
+    pub live: Option<String>,
+    pub deployment: String,
+    pub base: Option<Base>,
+    pub usage: Usage,
+    pub stored: BTreeSet<ContentHash>,
+    pub versions: Vec<VersionInfo>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Changed {
+    pub live: Option<String>,
+    /// False when visitors may keep seeing the old version for a while.
+    pub fresh: bool,
+    pub usage: Usage,
+}
+
+/// An answer from the gateway that says no, with a reason for people.
+#[derive(Debug, thiserror::Error, Deserialize)]
+#[error("{message}")]
+pub struct Refused {
+    #[serde(rename = "error")]
+    pub code: String,
+    pub message: String,
+}
+
+impl Api {
+    pub fn new(url: &str, key: UploadKey) -> Self {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .timeout_connect(Some(Duration::from_secs(10)))
+            // Errors carry a reason in the body, so they are read like answers.
+            .http_status_as_error(false)
+            // A redirect would change the signed address.
+            .max_redirects(0)
+            .user_agent(concat!("patchship/", env!("CARGO_PKG_VERSION")))
+            .build();
+        let host = url.split_once("://").map_or(url, |(_, host)| host);
+        Self {
+            agent: config.into(),
+            url: url.to_owned(),
+            host: host.to_owned(),
+            key,
+        }
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        self.call("GET", "/_patchship/status", &[])
+    }
+
+    pub fn push(&self, pack: &[u8]) -> Result<Changed> {
+        self.call("POST", "/_patchship/push", pack)
+    }
+
+    pub fn undo(&self, live: &str) -> Result<Changed> {
+        let body = serde_json::to_vec(&serde_json::json!({ "live": live }))?;
+        self.call("POST", "/_patchship/undo", &body)
+    }
+
+    fn call<T: DeserializeOwned>(&self, method: &str, path: &str, body: &[u8]) -> Result<T> {
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let nonce = nonce()?;
+        let signature = self.key.sign(&Request {
+            method,
+            path,
+            host: &self.host,
+            timestamp,
+            nonce: &nonce,
+            body: ContentHash::of(body),
+        });
+        let address = format!("{}{path}", self.url);
+        let headers = [
+            ("x-patchship-key", self.key.id()),
+            ("x-patchship-timestamp", &timestamp.to_string()),
+            ("x-patchship-nonce", &nonce),
+            ("x-patchship-signature", &signature),
+        ];
+        let result = if method == "GET" {
+            let request = headers
+                .iter()
+                .fold(self.agent.get(&address), |request, (name, value)| {
+                    request.header(*name, *value)
+                });
+            request.call()
+        } else {
+            let request = headers
+                .iter()
+                .fold(self.agent.post(&address), |request, (name, value)| {
+                    request.header(*name, *value)
+                });
+            request.content_type("application/octet-stream").send(body)
+        };
+        let mut response = result.with_context(|| {
+            format!(
+                "{} could not be reached. Check your internet connection.",
+                self.host
+            )
+        })?;
+        let status = response.status().as_u16();
+        let text = response
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_string()
+            .context("The answer from the site was cut off.")?;
+        if status == 200 {
+            return serde_json::from_str(&text).context(
+                "The site answered in an unexpected way. Update patchship, then deploy once.",
+            );
+        }
+        Err(match serde_json::from_str::<Refused>(&text) {
+            Ok(refused) => refused.into(),
+            Err(_) => anyhow::anyhow!(
+                "{} answered with status {status} and without PatchShip. \
+                 Run `patchship connect`, then deploy once.",
+                self.host
+            ),
+        })
+    }
+}
