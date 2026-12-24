@@ -87,7 +87,7 @@ const about = live[0]?.result ?? index;
 if (about) {
   out.push(
     "",
-    `Measured on ${about.date.slice(0, 10)} with an ${about.processor}, ${about.memoryGb} GB of memory, ${about.system.replace("win32", "Windows")} and Node.js ${about.node}.`,
+    `Measured on ${about.date.slice(0, 10)} on this laptop: ${about.processor}, ${about.memoryGb} GB of memory, ${about.system.replace(/^win32 10\.0\.(?=2[2-9]\d{3})/, "Windows 11, build ")} and Node.js ${about.node}.`,
     "The [raw data](bench/results) has every single run. To repeat it, see [bench/](bench).",
   );
 }

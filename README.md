@@ -39,7 +39,9 @@ one last normal deploy. After that, change something, save, and press Ctrl+R.
 
 Step by step: [Vercel](docs/connect-vercel.md) · [What about Netlify and Cloudflare?](docs/connect.md)
 
-<!-- demo -->
+![Three saves on a real live site. After each one, the terminal prints a new version, and a reload shows the button moved or renamed.](assets/demo.gif)
+
+*Real saves on a real site, recorded by [assets/demo.mjs](assets/demo.mjs).*
 
 ## What works where
 
@@ -61,6 +63,36 @@ config, server code, and files in `public/` that keep their name.
 ## Speed
 
 <!-- speed:start -->
+From pressing save until a reload of the live site shows the change, on a free Vercel
+Hobby site:
+
+| | PatchShip, median | PatchShip, p95 | `vercel deploy --prod`, median |
+| --- | --- | --- | --- |
+| Vite + React | 0.96 s (50 runs) | 1.23 s | 17.56 s (10 runs) |
+| Next.js App Router | 0.61 s (50 runs) | 0.87 s | 14.29 s (10 runs) |
+| Rust handler | 1.50 s (50 runs) | 1.63 s | not measured |
+| Go handler | 1.91 s (50 runs) | 2.10 s | not measured |
+
+What it costs visitors (median; paint and JavaScript on a first visit with an empty cache):
+
+| | First byte, with / without | Largest paint, with / without | JavaScript, with / without |
+| --- | --- | --- | --- |
+| Vite + React | 21 / 19 ms | 308 / 284 ms | 70 KB / 70 KB |
+| Next.js App Router | 33 / 33 ms | 200 / 200 ms | 151 KB / 150 KB |
+
+Does Rust make it faster? The same scan, hash and graph step, Rust / Node.js (median):
+
+| Files | First scan | Start with a cache | One save |
+| --- | --- | --- | --- |
+| 100 | 70 / 110 ms | 53 / 44 ms | 4 / 6 ms |
+| 1,000 | 274 / 840 ms | 162 / 191 ms | 6 / 7 ms |
+| 10,000 | 2349 / 6841 ms | 1208 / 1256 ms | 30 / 18 ms |
+
+So Rust helps with the first scan of a project. For a single save the difference is a few
+milliseconds either way, and the build and the upload take most of the time.
+
+Measured on 2026-12-24 on this laptop: 11th Gen Intel(R) Core(TM) i5-1155G7 @ 2.50GHz, 12 GB of memory, Windows 11, build 26300 and Node.js v24.13.1.
+The [raw data](bench/results) has every single run. To repeat it, see [bench/](bench).
 <!-- speed:end -->
 
 ## How it compares
