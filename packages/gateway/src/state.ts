@@ -77,6 +77,17 @@ function countWrites(state: State, now: number, saves: number, writes: number): 
   return { month, saves: old.saves + saves, writes: old.writes + writes };
 }
 
+/**
+ * Handlers of the live version, by path. They do not depend on the deployment:
+ * hosts cannot compile them, so a normal deploy keeps the ones that are live.
+ */
+export function liveHandlers(state: State): Record<string, FileInfo> {
+  const files = liveVersion(state)?.files ?? {};
+  return Object.fromEntries(
+    Object.entries(files).filter(([path]) => path.startsWith("_handlers/")),
+  );
+}
+
 const conflict = () =>
   new GatewayError(
     409,

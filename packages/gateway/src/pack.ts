@@ -3,6 +3,8 @@ import { GatewayError } from "./errors.ts";
 
 export const PROTOCOL = 1;
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** Handlers stay on the server, so they may be larger. */
+export const MAX_HANDLER_BYTES = 16 * 1024 * 1024;
 
 const MAGIC = "PSPACK1\n";
 
@@ -55,7 +57,7 @@ function isFileInfo(value: unknown): value is FileInfo {
     /^[0-9a-f]{64}$/.test(value.hash) &&
     Number.isSafeInteger(value.size) &&
     (value.size as number) >= 0 &&
-    (value.size as number) <= MAX_FILE_BYTES
+    (value.size as number) <= MAX_HANDLER_BYTES
   );
 }
 
@@ -75,7 +77,10 @@ function checkHeader(value: unknown): PushHeader {
     isObject(overlay) &&
     isObject(overlay.files) &&
     Object.keys(overlay.files).every(isSafePath) &&
-    Object.values(overlay.files).every(isFileInfo) &&
+    Object.entries(overlay.files).every(
+      ([path, file]) =>
+        isFileInfo(file) && (path.startsWith("_handlers/") || file.size <= MAX_FILE_BYTES),
+    ) &&
     Array.isArray(overlay.removed) &&
     overlay.removed.every(isSafePath) &&
     Array.isArray(sources) &&
@@ -115,4 +120,32 @@ export async function decodePack(pack: Uint8Array): Promise<Pack> {
   }
   if (offset !== pack.length) throw damaged("there is unexpected data at the end");
   return { header, offsets };
+}
+
+/** Uploads are compressed. The size is limited while unpacking, not after. */
+export async function unzip(bytes: Uint8Array, maxBytes: number): Promise<Uint8Array> {
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for await (const part of stream) {
+      size += part.length;
+      if (size > maxBytes) break;
+      parts.push(part);
+    }
+  } catch {
+    throw damaged("it could not be unpacked");
+  }
+  if (size > maxBytes) {
+    throw new GatewayError(413, "too-large", "The change is too large. Use a normal deploy.");
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
 }

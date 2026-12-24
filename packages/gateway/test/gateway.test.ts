@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { MemoryStore } from "@patchship/store";
 import { decodePack, parseKeys, servePage, verifyRequest } from "../src/index.ts";
 import { type Files, KEY, manifest, pack, SITE, signed, TestSite } from "./helpers.ts";
@@ -150,7 +151,7 @@ test("a normal deploy replaces the live version", async () => {
 
 test("a build made for another deployment is refused", async () => {
   const site = new TestSite(BASE);
-  const old = pack({ "index.html": "older" }, moved(1));
+  const old = gzipSync(pack({ "index.html": "older" }, moved(1)));
   const response = await site.send(signed("POST", "/_patchship/push", old));
   assert.equal((await response.json()).error, "base-changed");
 });
@@ -167,7 +168,7 @@ test("the health check keeps a page with a missing script off the site", async (
 
 test("wrong keys, old requests and replays are refused", async () => {
   const site = new TestSite(BASE);
-  const body = pack(BASE, moved(1));
+  const body = gzipSync(pack(BASE, moved(1)));
   const send = async (options: Parameters<typeof signed>[3]) =>
     (await site.send(signed("POST", "/_patchship/push", body, options))).json();
 

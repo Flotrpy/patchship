@@ -1,7 +1,7 @@
 import { ConflictError, type Pointer, type Store } from "@patchship/store";
 import { toHex } from "./bytes.ts";
 import { GatewayError } from "./errors.ts";
-import { decodePack, type FileInfo } from "./pack.ts";
+import { decodePack, type FileInfo, unzip } from "./pack.ts";
 import { contentType, findAsset, matchPage, pageReferences } from "./serve.ts";
 import { type UploadKey, verifyRequest } from "./sign.ts";
 import {
@@ -9,6 +9,7 @@ import {
   applyPush,
   applyUndo,
   emptyState,
+  liveHandlers,
   parseState,
   prune,
   type State,
@@ -25,6 +26,7 @@ export const VERSION_HEADER = "x-patchship-version";
  */
 const INLINE_TOTAL_BYTES = 6 * 1024;
 const MAX_BODY_BYTES = 4_400_000;
+const MAX_UNPACKED_BYTES = 40 * 1024 * 1024;
 
 /** What a normal deploy contains. Written by the build plugin. */
 export interface BaseManifest {
@@ -147,7 +149,8 @@ export class Gateway {
   async #push(request: Request): Promise<Response> {
     const { store, deployment } = this.#options;
     const signed = await this.#signed(request);
-    const pack = await decodePack(signed.body);
+    const body = await unzip(signed.body, MAX_UNPACKED_BYTES);
+    const pack = await decodePack(body);
     const [base, { pointer, state }] = await Promise.all([
       this.#options.baseManifest(),
       this.#load(),
@@ -169,17 +172,17 @@ export class Gateway {
 
     const packName = `p-${state.revision + 1}-${toHex(crypto.getRandomValues(new Uint8Array(6)))}`;
     const pushed = applyPush(state, { pack, packName, signed, deployment, now: this.#now });
-    checkVersion(pushed.version, base, pushed.state, packName, signed.body);
+    checkVersion(pushed.version, base, pushed.state, packName, body);
 
     // The files are stored before the pointer moves. If anything stops in
     // between, visitors keep the version they had.
-    if (pack.offsets.size > 0) await store.writePack(packName, signed.body);
+    if (pack.offsets.size > 0) await store.writePack(packName, body);
     const { state: next, unusedPacks } = prune(pushed.state, this.#now);
     await store.movePointer(pointer?.tag ?? null, JSON.stringify(next));
     if (unusedPacks.length > 0) {
       this.#options.background(store.deletePacks(unusedPacks).catch(() => {}));
     }
-    return this.#changed(next, [packName, signed.body]);
+    return this.#changed(next, [packName, body]);
   }
 
   async #undo(request: Request): Promise<Response> {
@@ -260,11 +263,16 @@ export async function buildView(
   return view;
 }
 
-/** Lists every kept file, newest version first. */
+/** Lists every kept file, newest version first, and only the live handlers. */
 export function fileIndex(state: State): FileIndex {
   const index: FileIndex = {};
+  for (const [path, file] of Object.entries(liveHandlers(state))) {
+    const place = state.bodies[file.hash];
+    if (place) index[path] = [file.hash, ...place];
+  }
   for (const version of state.versions) {
     for (const path of Object.keys(version.files)) {
+      if (path.startsWith("_handlers/")) continue;
       const file = findAsset(state, path);
       const place = file && state.bodies[file.hash];
       if (file && place) index[path] = [file.hash, ...place];

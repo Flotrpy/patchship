@@ -1,4 +1,4 @@
-export { serveAsset } from "./assets.ts";
+export { handlerName, serveAsset, serveHandler } from "./assets.ts";
 export { developerLinkToken, isDeveloper, openDeveloperLink } from "./developer.ts";
 export { GatewayError } from "./errors.ts";
 export {
@@ -12,6 +12,14 @@ export {
   servePage,
   VERSION_HEADER,
 } from "./gateway.ts";
+export {
+  compileHandler,
+  DEFAULT_LIMITS,
+  type HandlerLimits,
+  limitMemory,
+  readLimits,
+  runHandler,
+} from "./handler.ts";
 export { decodePack, type FileInfo, isSafePath, MAX_FILE_BYTES, PROTOCOL } from "./pack.ts";
 export { contentType, matchPage, pageCandidates, pageReferences } from "./serve.ts";
 export { parseKeys, type UploadKey, verifyRequest } from "./sign.ts";
