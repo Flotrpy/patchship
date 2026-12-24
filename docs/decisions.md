@@ -24,14 +24,30 @@ plus a manifest and the pointer would use five writes, or about 400 saves a
 month. PatchShip joins the changed files into one pack and writes the pointer
 once, so a save uses two writes, or at most about 1,000 saves a month.
 
-## 4. Visits should not each cost a store read
+## 4. Visitors read a cache, the developer reads the store
 
-Reading the pointer from Blob with `useCache: false` on every visit would limit
-a Hobby site to 10,000 page views a month. The plan is to serve the pointer from
-the host's own CDN cache with a cache tag, and purge that tag when a version
-goes live. Vercel documents global purges in about 300 ms. This has to be
-measured on a real site before it is relied on. If the purge fails, the push
-must report it and must not claim the change is live.
+Reading the pointer from Blob on every visit is always up to date, but it would
+limit a Vercel Hobby site to 10,000 page views a month. Three designs were tried
+on a real Hobby site on 23 Dec 2026, by saving again and again while 0 or 4
+visitors kept loading the page, and watching for 2.5 seconds after each save.
+
+| Design | Old answers after a save | Last old answer |
+| --- | --- | --- |
+| CDN copy, purged by tag | 150 of 1,324 | about 2.5 s |
+| Runtime Cache, overwritten | 146 of 1,677 | about 1.8 s |
+| Blob, read directly | 0 of 1,024 | none |
+
+Neither cache can promise that a save is visible at once. So:
+
+- `patchship live` opens a signed link that sets a cookie in the developer's own
+  browser. With it, page requests read the store and always show the newest
+  save. Each of these visits costs one Blob read.
+- Everyone else reads Runtime Cache (1 million free reads a month on Hobby) and
+  gets a new version within about two seconds. They always get one complete
+  version, because the files of older versions are kept.
+
+The command line tool must say it this way and must not claim that every visitor
+sees a save at once.
 
 ## 5. The parent version protects against lost saves and replays
 
@@ -50,3 +66,29 @@ work, but it is never the reason a change is reported as "nothing to ship".
 
 Releases and CI use the MSVC toolchain. Development on the GNU toolchain also
 works, but needs `dlltool` and `as` from a MinGW package on the `PATH`.
+
+## 8. Public addresses never read the store directly
+
+A request with a random query string or an `Authorization` header skips Vercel's
+CDN cache. If such a request reached Blob, a stranger could use up the free reads
+and lock the store for 30 days. The gateway refuses them before it touches the
+store, and a request for an unknown file causes at most one store read every ten
+seconds per server instance.
+
+## 9. Blob tags must be made strong before a conditional write
+
+Vercel Blob compresses larger answers and then returns a weak tag (`W/"..."`).
+A conditional write refuses that form. The adapter removes the prefix, and the
+shared store tests now use pointers that are large enough to be compressed.
+
+## 10. `vercel link` can connect the wrong Git repository
+
+With `--yes`, `vercel link` looks for a Git repository in the folders above the
+project and connects it without asking. In our first test it found an unrelated
+one. `patchship connect` must check for this and must never connect a repository
+by itself.
+
+## 11. Rewrites use unnamed patterns
+
+On Vercel, `/_patchship/:path*` adds `?path=...` to the address the function
+sees. `/_patchship/(.*)` leaves it unchanged.
