@@ -269,6 +269,33 @@ pub fn disconnect(root: &Path, yes: bool) -> Result<()> {
     Ok(())
 }
 
+/// The old key stops working as soon as the new deploy is live.
+pub fn rotate_key(root: &Path, yes: bool) -> Result<()> {
+    let config = Config::load(root)?;
+    let vercel = Vercel::find(root)?;
+    vercel.log_in()?;
+    vercel
+        .link()
+        .context("This folder is not linked to a Vercel site any more.")?;
+    println!(
+        "This replaces the upload key of {} and runs one normal deploy.",
+        config.url
+    );
+    println!("Other computers and CI need the new key afterwards.");
+    if !yes && !ask("Continue?")? {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    let key = UploadKey::generate()?;
+    vercel.save_secret(KEY_VARIABLE, &key.reveal())?;
+    vercel.deploy()?;
+    keychain(&config.key_name())?
+        .set_password(&key.reveal())
+        .context("The new key could not be saved in the system keychain. Run this again.")?;
+    println!("The key was replaced. The old one no longer works.");
+    Ok(())
+}
+
 fn show_changes(changes: &[Change]) {
     println!("\nIn your project:");
     for change in changes {

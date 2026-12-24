@@ -45,6 +45,13 @@ pub fn outcome(outcome: &Outcome, sources: &[RelPath], config: &Config) {
     }
 }
 
+/// Next.js compiles shared packages into the site, which PatchShip cannot do yet.
+pub fn shared_code(path: &RelPath, config: &Config) {
+    println!("not live    {} needs a normal deploy:", config.url);
+    println!("  - {path} is outside of the Next.js app");
+    println!("  Run: {}", config.host().deploy_command());
+}
+
 pub fn freshness(fresh: bool) {
     if !fresh {
         println!(

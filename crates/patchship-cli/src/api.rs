@@ -63,6 +63,9 @@ pub struct Status {
     pub base: Option<Base>,
     pub usage: Usage,
     pub stored: BTreeSet<ContentHash>,
+    /// Files that visitors should be getting on top of the last deploy.
+    #[serde(default)]
+    pub expected: BTreeMap<RelPath, ContentHash>,
     pub versions: Vec<VersionInfo>,
 }
 
@@ -72,6 +75,17 @@ pub struct Changed {
     /// False when visitors may keep seeing the old version for a while.
     pub fresh: bool,
     pub usage: Usage,
+}
+
+/// What a visitor gets.
+#[derive(Clone, Debug, Default)]
+pub struct Visit {
+    pub status: u16,
+    pub version: Option<String>,
+    pub server: String,
+    pub age: u64,
+    pub content_type: String,
+    pub text: String,
 }
 
 /// An answer from the gateway that says no, with a reason for people.
@@ -123,6 +137,27 @@ impl Api {
         self.call("POST", "/_patchship/undo", &body)
     }
 
+    /// Loads the page like a visitor: without the key and without cookies.
+    pub fn visit(&self, path: &str) -> Result<Visit> {
+        let mut response = self
+            .agent
+            .get(format!("{}{path}", self.url))
+            .call()
+            .with_context(|| format!("{} could not be reached", self.host))?;
+        let header = |name: &str| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        Ok(Visit {
+            version: header("x-patchship-version"),
+            server: header("server").unwrap_or_default(),
+            age: header("age").and_then(|age| age.parse().ok()).unwrap_or(0),
+            content_type: header("content-type").unwrap_or_default(),
+            status: response.status().as_u16(),
+            text: response.body_mut().read_to_string().unwrap_or_default(),
+        })
+    }
+
     fn call<T: DeserializeOwned>(&self, method: &str, path: &str, body: &[u8]) -> Result<T> {
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let nonce = nonce()?;
@@ -158,7 +193,7 @@ impl Api {
         };
         let mut response = result.with_context(|| {
             format!(
-                "{} could not be reached. Check your internet connection.",
+                "{} could not be reached, check your internet connection",
                 self.host
             )
         })?;
