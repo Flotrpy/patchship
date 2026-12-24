@@ -1,92 +1,97 @@
-// The Next.js gate: a production build in a real browser. Any console error,
-// page error or hydration error fails it.
+// The Next.js gate: a production build in a real browser, with the real
+// `patchship live` command shipping each save. Any console error, page error or
+// hydration error fails it.
 //
+//   cargo build -p patchship && pnpm build
 //   node packages/next/test/gate.mjs
-import { spawn } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { compilePatch, readSnapshot } from "../dist/compile.js";
 
-const app = resolve(dirname(fileURLToPath(import.meta.url)), "../../../examples/next-app");
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const app = join(repo, "examples/next-app");
+const command = join(
+  repo,
+  "target/debug",
+  process.platform === "win32" ? "patchship.exe" : "patchship",
+);
+const next = join(app, "node_modules/next/dist/bin/next");
 const SITE = "http://localhost:4800";
-const LIVE = "http://localhost:4801";
 const BUTTON = "components/BuyButton.tsx";
 
-// What the live site would store and serve.
-const files = new Map();
-let live = null;
-let scriptDelay = 0;
-let browserScript = null;
-const host = createServer(async (request, response) => {
-  response.setHeader("access-control-allow-origin", "*");
-  if (request.url === "/live.json") return response.end(JSON.stringify(live));
-  let body = files.get(request.url);
-  if (!body) return response.writeHead(404).end();
-  const isBrowser = /Mozilla/.test(request.headers["user-agent"] ?? "");
-  if (request.url.endsWith(".js") && isBrowser) {
-    if (scriptDelay) await new Promise((done) => setTimeout(done, scriptDelay));
-    body = browserScript ?? body;
-  }
-  response.setHeader("content-type", request.url.endsWith(".css") ? "text/css" : "text/javascript");
-  response.end(body);
-}).listen(4801);
+const store = mkdtempSync(join(tmpdir(), "patchship-gate-"));
+const env = {
+  ...process.env,
+  PATCHSHIP_LOCAL_STORE: store,
+  PATCHSHIP_KEY: `psk1_${randomBytes(4).toString("hex")}_${randomBytes(32).toString("hex")}`,
+};
+const config = join(app, "patchship.json");
+writeFileSync(config, JSON.stringify({ host: "vercel", framework: "next", url: SITE }));
 
 const saved = new Map();
 const edit = (path, change) => {
   const text = readFileSync(join(app, path), "utf8");
   if (!saved.has(path)) saved.set(path, text);
-  const next = change(text);
-  if (next === text) throw new Error(`The edit did not change ${path}`);
-  writeFileSync(join(app, path), next);
+  const changed = change(text);
+  if (changed === text) throw new Error(`The edit did not change ${path}`);
+  writeFileSync(join(app, path), changed);
 };
 const restore = () => {
+  const count = saved.size;
   for (const [path, text] of saved) writeFileSync(join(app, path), text);
   saved.clear();
+  return count > 0;
 };
 
-const deployed = readSnapshot(app);
-let number = 0;
-async function ship(changed) {
-  const version = `v${++number}`;
-  const started = performance.now();
-  const compiled = await compilePatch({ root: app, changed, deployed, version });
-  const ms = Math.round(performance.now() - started);
-  if (compiled.kind === "deploy") return { ...compiled, ms };
-  files.set(`/${version}.js`, compiled.script);
-  const styles = compiled.styles.map((css, index) => {
-    files.set(`/${version}-${index}.css`, css);
-    return `${LIVE}/${version}-${index}.css`;
-  });
-  live = { version, modules: compiled.modules, script: `${LIVE}/${version}.js`, styles };
-  await renew();
-  return { ...compiled, version, ms };
+/** Everything `patchship live` printed, and a way to wait for its next result. */
+const lines = [];
+let read = 0;
+const RESULT = /^(?:live v|not live|no change|.*was not changed by this save)/;
+async function result(timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const at = lines.findIndex((line, index) => index >= read && RESULT.test(line));
+    if (at >= 0) {
+      // Reasons follow on their own lines. Two quick saves can give two results.
+      await new Promise((done) => setTimeout(done, 250));
+      const text = lines.slice(read).join("\n");
+      read = lines.length;
+      return text;
+    }
+    if (Date.now() > deadline)
+      throw new Error(`patchship said nothing. Last lines:\n${lines.slice(-6).join("\n")}`);
+    await new Promise((done) => setTimeout(done, 10));
+  }
 }
-const renew = async () => {
-  const response = await fetch(`${SITE}/api/renew`, { method: "POST" });
-  if (!response.ok) throw new Error(`renew failed: ${response.status}`);
-};
+async function live() {
+  const text = await result();
+  if (!/^live v/m.test(text)) throw new Error(`expected a live version, got: ${text}`);
+  return /, ([\d.]+ s)/.exec(text)?.[1];
+}
 
-const server = spawn(
-  process.execPath,
-  [join(app, "node_modules/next/dist/bin/next"), "start", "-p", "4800"],
-  {
-    cwd: app,
-    env: { ...process.env, PATCHSHIP_LIVE_URL: `${LIVE}/live.json` },
-    stdio: ["ignore", "pipe", "pipe"],
-  },
-);
+if (!process.argv.includes("--no-build"))
+  execFileSync(process.execPath, [next, "build"], { cwd: app, env, stdio: "ignore" });
+const server = spawn(process.execPath, [next, "start", "-p", "4800"], {
+  cwd: app,
+  env,
+  stdio: ["ignore", "pipe", "pipe"],
+});
 let serverLog = "";
 for (const stream of [server.stdout, server.stderr])
   stream.on("data", (data) => (serverLog += data));
+let patchship = null;
 
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL ?? (process.platform === "win32" ? "msedge" : undefined),
 });
-async function open(path = "/", waitUntil = "load") {
+async function open(path = "/", { waitUntil = "load", script } = {}) {
   const page = await browser.newPage();
+  if (script) await page.route("**/patch-*.js", script);
   const errors = [];
   page.on("console", (message) => {
     if (["error", "warning"].includes(message.type())) errors.push(message.text());
@@ -109,8 +114,8 @@ async function gate(name, run) {
   const logAt = serverLog.length;
   const opened = [];
   try {
-    const note = await run(async (path, waitUntil) => {
-      const result = await open(path, waitUntil);
+    const note = await run(async (path, options) => {
+      const result = await open(path, options);
       opened.push(result);
       return result;
     });
@@ -124,9 +129,8 @@ async function gate(name, run) {
     console.log(`FAIL  ${name}\n      ${error.message.split("\n").slice(0, 4).join("\n      ")}`);
   } finally {
     for (const { page } of opened) await page.close();
-    restore();
-    scriptDelay = 0;
-    browserScript = null;
+    if (restore())
+      await result().catch((error) => console.log(`      after restoring: ${error.message}`));
   }
 }
 
@@ -143,8 +147,19 @@ try {
     await new Promise((done) => setTimeout(done, 100));
   }
 
-  // An earlier run may have left a version in the app's cache.
-  await renew();
+  patchship = spawn(command, ["live", "--yes", "--no-open"], {
+    cwd: app,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [patchship.stdout, patchship.stderr])
+    createInterface({ input: stream }).on("line", (line) => lines.push(line));
+  for (let i = 0; !lines.some((line) => line.startsWith("Watching")); i++) {
+    if (i > 300 || patchship.exitCode !== null)
+      throw new Error(`patchship did not start:\n${lines.join("\n")}`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  read = lines.length;
 
   await gate("the deployed site hydrates without errors", async (visit) => {
     const { page } = await visit();
@@ -153,32 +168,23 @@ try {
     equal(await text(page, "count"), "In your basket: 1");
   });
 
-  await gate(
-    "a moved button with a new Tailwind class, on the server and in the browser",
-    async (visit) => {
-      edit(BUTTON, (code) => code.replace("ml-0", "ml-40").replace("Add to basket", "Buy now"));
-      const { kind, reasons, ms } = await ship([BUTTON]);
-      equal(kind, "patch", reasons);
-      const html = await (await fetch(SITE)).text();
-      check(
-        html.includes("Buy now") && !html.includes("Add to basket"),
-        "the server's HTML is old",
-      );
-      const { page } = await visit();
-      await ready(page);
-      const margin = await page
-        .getByTestId("buy")
-        .evaluate((element) => getComputedStyle(element).marginLeft);
-      equal(margin, "160px");
-      return `compiled in ${ms} ms`;
-    },
-  );
+  await gate("a moved button with a new Tailwind class, on both sides", async (visit) => {
+    edit(BUTTON, (code) => code.replace("ml-0", "ml-40").replace("Add to basket", "Buy now"));
+    const took = await live();
+    const html = await (await fetch(SITE)).text();
+    check(html.includes("Buy now") && !html.includes("Add to basket"), "the server's HTML is old");
+    const { page } = await visit();
+    await ready(page);
+    const button = page.getByTestId("buy");
+    equal(await button.evaluate((element) => getComputedStyle(element).marginLeft), "160px");
+    return `live in ${took}`;
+  });
 
   await gate("props and server-rendered children", async (visit) => {
     edit(BUTTON, (code) =>
       code.replace('tags.join(", ")', 'tags.map((tag) => `#${tag}`).join(" ")'),
     );
-    await ship([BUTTON]);
+    await live();
     const { page } = await visit();
     await ready(page);
     equal(await text(page, "tags"), "#washed #2026");
@@ -193,8 +199,7 @@ try {
         .replace("useState(0)", "useReducer((now: number) => now + 10, 0)")
         .replace("setCount((now) => now + 1)", "setCount()"),
     );
-    const { kind, reasons } = await ship([BUTTON]);
-    equal(kind, "patch", reasons);
+    await live();
     const { page } = await visit();
     await ready(page);
     await page.getByTestId("buy").click();
@@ -204,7 +209,7 @@ try {
 
   await gate("context shared between a new and an unchanged component", async (visit) => {
     edit(BUTTON, (code) => code.replace("The button sees:", "New button sees:"));
-    await ship([BUTTON]);
+    await live();
     const { page } = await visit();
     await ready(page);
     equal(await text(page, "seen-theme"), "New button sees: light");
@@ -214,7 +219,7 @@ try {
 
   await gate("next/link navigation keeps the version", async (visit) => {
     edit(BUTTON, (code) => code.replace("Add to basket", "Linked button"));
-    await ship([BUTTON]);
+    await live();
     const { page } = await visit();
     await ready(page);
     await page.evaluate(() => {
@@ -231,25 +236,20 @@ try {
 
   await gate("next/image", async (visit) => {
     edit(BUTTON, (code) => code.replace("width={48} height={48}", "width={96} height={96}"));
-    await ship([BUTTON]);
+    await live();
     const { page } = await visit();
     await ready(page);
-    const image = page.getByAltText("Coffee beans");
-    equal(
-      await image.evaluate(
-        (element) => `${element.width} ${element.complete && element.naturalWidth > 0}`,
-      ),
-      "96 true",
-    );
+    const shown = await page
+      .getByAltText("Coffee beans")
+      .evaluate((image) => `${image.width} ${image.complete && image.naturalWidth > 0}`);
+    equal(shown, "96 true");
   });
 
   await gate("a changed CSS Module", async (visit) => {
     edit("components/BuyButton.module.css", (code) =>
       code.replace("rgb(0, 0, 0)", "rgb(200, 30, 60)"),
     );
-    const { kind, reasons, modules } = await ship(["components/BuyButton.module.css"]);
-    equal(kind, "patch", reasons);
-    equal(modules.join(), BUTTON);
+    await live();
     const { page } = await visit();
     await ready(page);
     const style = await page.getByTestId("buy").evaluate((element) => {
@@ -263,8 +263,7 @@ try {
     edit("lib/price.ts", (code) =>
       code.replace("`$${(cents / 100).toFixed(2)}`", "`${cents} cents`"),
     );
-    const { kind, reasons } = await ship(["lib/price.ts"]);
-    equal(kind, "patch", reasons);
+    await live();
     const { page } = await visit();
     await ready(page);
     equal(await page.locator("h2").textContent(), "Huila 1450 cents");
@@ -277,9 +276,7 @@ try {
         '({ ...useContext(ThemeContext), name: `${useContext(ThemeContext).name}!` as "light" });',
       ),
     );
-    const { kind, reasons, modules } = await ship(["components/theme.ts"]);
-    equal(kind, "patch", reasons);
-    equal(modules.length, 3);
+    await live();
     const { page } = await visit();
     await ready(page);
     await page.getByTestId("theme").click();
@@ -287,8 +284,9 @@ try {
   });
 
   await gate("a new client component used by a changed one", async (visit) => {
+    const badge = join(app, "components/Badge.tsx");
     writeFileSync(
-      join(app, "components/Badge.tsx"),
+      badge,
       '"use client";\nexport const Badge = () => <b data-testid="badge">New</b>;\n',
     );
     try {
@@ -297,54 +295,64 @@ try {
           .replace("import { useTheme }", 'import { Badge } from "./Badge";\nimport { useTheme }')
           .replace('<div data-testid="child">', '<Badge /><div data-testid="child">'),
       );
-      const { kind, reasons } = await ship(["components/Badge.tsx", BUTTON]);
-      equal(kind, "patch", reasons);
+      await live();
       const { page } = await visit();
       await ready(page);
       equal(await text(page, "badge"), "New");
     } finally {
-      rmSync(join(app, "components/Badge.tsx"));
+      rmSync(badge);
     }
   });
 
-  await gate(
-    "a slow script: the new HTML stays, without a flash of the old version",
-    async (visit) => {
-      edit(BUTTON, (code) => code.replace("Add to basket", "Slow button"));
-      await ship([BUTTON]);
-      scriptDelay = 1_500;
-      // `load` only fires after the slow script, so watching starts much earlier.
-      const { page } = await visit("/", "commit");
-      await page.getByTestId("buy").waitFor();
-      const seen = new Set();
-      for (let i = 0; i < 25; i++) {
-        seen.add(
-          await page.evaluate(
-            () =>
-              `${document.querySelector('[data-testid="buy"]')?.textContent} ready=${document.querySelector('[data-testid="card"]')?.dataset.ready}`,
-          ),
-        );
-        await page.waitForTimeout(100);
-      }
-      await ready(page);
-      await page.getByTestId("buy").click();
-      equal(await text(page, "count"), "In your basket: 1");
-      equal([...seen].join(" -> "), "Slow button ready=false -> Slow button ready=true");
-    },
-  );
+  await gate("undo shows the version before it", async (visit) => {
+    const undo = () => execFileSync(command, ["undo"], { cwd: app, env, encoding: "utf8" });
+    edit(BUTTON, (code) => code.replace("Add to basket", "First"));
+    await live();
+    edit(BUTTON, (code) => code.replace("First", "Second"));
+    await live();
+    check(/is live again/.test(undo()), "undo did not say what is live");
+    const { page } = await visit();
+    await ready(page);
+    equal(await text(page, "buy"), "First");
+  });
 
-  // React reports the recovery, so this one is allowed to log errors.
-  for (const [what, hide] of [
-    ["missing", (path) => files.delete(path)],
-    ["broken", (path) => files.set(path, "throw new Error('broken')")],
+  await gate("a slow script: no flash of the old version", async (visit) => {
+    edit(BUTTON, (code) => code.replace("Add to basket", "Slow button"));
+    await live();
+    // `load` only fires after the slow script, so watching starts much earlier.
+    const { page } = await visit("/", {
+      waitUntil: "commit",
+      script: async (route) => {
+        await new Promise((done) => setTimeout(done, 1_500));
+        await route.continue();
+      },
+    });
+    await page.getByTestId("buy").waitFor();
+    const seen = new Set();
+    for (let i = 0; i < 25; i++) {
+      seen.add(
+        await page.evaluate(() => {
+          const find = (id) => document.querySelector(`[data-testid="${id}"]`);
+          return `${find("buy")?.textContent} ready=${find("card")?.dataset.ready}`;
+        }),
+      );
+      await page.waitForTimeout(100);
+    }
+    await ready(page);
+    await page.getByTestId("buy").click();
+    equal(await text(page, "count"), "In your basket: 1");
+    equal([...seen].join(" -> "), "Slow button ready=false -> Slow button ready=true");
+  });
+
+  // React reports that it recovered, so these two are allowed to log errors.
+  for (const [what, script] of [
+    ["missing", (route) => route.fulfill({ status: 404, body: "" })],
+    ["broken", (route) => route.fulfill({ body: "throw new Error('broken')" })],
   ]) {
     await gate(`a ${what} script: the page still works, with the deployed version`, async () => {
       edit(BUTTON, (code) => code.replace("Add to basket", "Never arrives"));
-      const { version } = await ship([BUTTON]);
-      // The server keeps its own copy, so only the browser is affected.
-      await (await fetch(SITE)).text();
-      hide(`/${version}.js`);
-      const { page } = await open();
+      await live();
+      const { page } = await open("/", { script });
       await ready(page);
       await page.getByTestId("buy").click();
       equal(await text(page, "count"), "In your basket: 1");
@@ -354,18 +362,23 @@ try {
   }
 
   await gate("pages stay static", async () => {
-    const first = await fetch(SITE);
+    await (await fetch(SITE)).text();
     const second = await fetch(SITE);
-    await first.text();
     await second.text();
     equal(second.headers.get("x-nextjs-cache"), "HIT");
   });
 
-  await gate("server code and new packages are refused with a reason", async () => {
+  await gate("server code is refused with a reason and the command to run", async (visit) => {
     edit("app/page.tsx", (code) => code.replace("Coffee beans", "Tea"));
-    const page = await ship(["app/page.tsx"]);
-    equal(page.kind, "deploy");
-    restore();
+    const said = await result();
+    check(/not live/.test(said) && /app\/page\.tsx runs on the server/.test(said), said);
+    check(/Run: vercel deploy --prod/.test(said), said);
+    const { page } = await visit();
+    await ready(page);
+    equal(await page.locator("h1").textContent(), "Coffee beans");
+  });
+
+  await gate("a package export that is new to a component is refused", async () => {
     edit(BUTTON, (code) =>
       code
         .replace(
@@ -374,27 +387,42 @@ try {
         )
         .replace("const id = useId();", "const id = useId(); useRouter();"),
     );
-    const router = await ship([BUTTON]);
-    equal(router.kind, "deploy");
-    return [...page.reasons, ...router.reasons].join("; ");
+    const said = await result();
+    check(/useRouter from next\/navigation, which is new here/.test(said), said);
+  });
+
+  await gate("a syntax error is shown and never goes live", async (visit) => {
+    edit(BUTTON, (code) => code.replace("</section>", "</sectoin>"));
+    const said = await result();
+    check(/was not changed by this save/.test(said) && /BuyButton/.test(said), said);
+    const { page } = await visit();
+    await ready(page);
   });
 
   // The detector itself: the browser gets other code than the server had.
   edit(BUTTON, (code) => code.replace("Add to basket", "From the server"));
-  const { version } = await ship([BUTTON]);
-  browserScript = files.get(`/${version}.js`).replace("From the server", "From the browser");
-  const control = await open();
+  await live();
+  const control = await open("/", {
+    script: async (route) => {
+      const body = await (await route.fetch()).text();
+      await route.fulfill({ body: body.replace("From the server", "From the browser") });
+    },
+  });
   await ready(control.page).catch(() => {});
   const caught = control.errors.some((error) => /418|hydrat/i.test(error));
-  console.log(
-    `${caught ? "pass " : "FAIL "} control: a real mismatch is detected  (${control.errors[0]?.slice(0, 80)})`,
-  );
+  const first = control.errors[0]?.slice(0, 80);
+  console.log(`${caught ? "pass " : "FAIL "} control: a real mismatch is detected  (${first})`);
   if (!caught) failures += 1;
+} catch (error) {
+  failures += 1;
+  console.log(`FAIL  ${error.message}`);
 } finally {
   restore();
   await browser.close();
+  patchship?.kill();
   server.kill();
-  host.close();
+  rmSync(config, { force: true });
+  rmSync(store, { recursive: true, force: true });
 }
 console.log(failures === 0 ? "\nGATE PASSED" : `\nGATE FAILED: ${failures}`);
 process.exit(failures === 0 ? 0 : 1);
