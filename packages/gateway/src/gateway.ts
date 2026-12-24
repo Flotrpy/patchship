@@ -30,6 +30,10 @@ const MAX_BODY_BYTES = 4_400_000;
 export interface BaseManifest {
   id: string;
   files: Record<string, FileInfo>;
+  /** Names of the public variables the build used. */
+  env?: string[];
+  /** For Next.js: the sources of this deployment. */
+  next?: unknown;
 }
 
 /** The small public document that page requests are answered from. */
