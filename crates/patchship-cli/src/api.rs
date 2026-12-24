@@ -1,15 +1,21 @@
 //! Talks to the gateway on the user's own site.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use patchship_core::hash::ContentHash;
 use patchship_core::manifest::{FileInfo, Tree};
 use patchship_core::path::RelPath;
 use patchship_core::sign::{Request, UploadKey, nonce};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+
+/// Hosts refuse request bodies above 4.5 MB.
+const MAX_UPLOAD_BYTES: usize = 4_400_000;
 
 pub struct Api {
     agent: ureq::Agent,
@@ -101,8 +107,15 @@ impl Api {
         self.call("GET", "/_patchship/status", &[])
     }
 
-    pub fn push(&self, pack: &[u8]) -> Result<Changed> {
-        self.call("POST", "/_patchship/push", pack)
+    /// Returns the answer and how many bytes were sent.
+    pub fn push(&self, pack: &[u8]) -> Result<(Changed, usize)> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(pack)?;
+        let sent = encoder.finish()?;
+        if sent.len() > MAX_UPLOAD_BYTES {
+            bail!("This change is too large to ship live, even compressed. Use a normal deploy.");
+        }
+        Ok((self.call("POST", "/_patchship/push", &sent)?, sent.len()))
     }
 
     pub fn undo(&self, live: &str) -> Result<Changed> {

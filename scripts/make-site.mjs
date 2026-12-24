@@ -10,6 +10,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -37,6 +38,21 @@ cpSync(join(repo, "examples", example), site, {
   recursive: true,
   filter: (path) => !skipped.has(basename(path)),
 });
+
+// Handlers use the libraries in `sdk/`, which are not published yet either.
+if (existsSync(join(site, "handlers"))) {
+  cpSync(join(repo, "sdk"), join(site, "sdk"), {
+    recursive: true,
+    filter: (path) => !skipped.has(basename(path)),
+  });
+  for (const name of readdirSync(join(site, "handlers"))) {
+    for (const file of ["Cargo.toml", "go.mod"]) {
+      const path = join(site, "handlers", name, file);
+      if (!existsSync(path)) continue;
+      writeFileSync(path, readFileSync(path, "utf8").replace("../../../../sdk", "../../sdk"));
+    }
+  }
+}
 
 // On Windows, pnpm is a script, which only runs through the shell.
 const shell = process.platform === "win32";

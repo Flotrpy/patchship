@@ -3,6 +3,7 @@
 mod api;
 mod config;
 mod connect;
+mod handlers;
 mod output;
 mod plan;
 mod ship;
@@ -147,7 +148,7 @@ fn live(site: Site, yes: bool, no_open: bool) -> Result<()> {
     let mut watcher = ProjectWatcher::start(&root)?;
     let mut project = Project::open(&root);
     let mut shipper = Shipper::start(&root, config.clone(), api, project.index())?;
-    if let Err(error) = shipper.warm_up() {
+    if let Err(error) = shipper.warm_up(project.index()) {
         // The project may be broken right now. The next save can fix it.
         eprintln!("{error:#}\nThe live site was not changed.");
     }

@@ -1,0 +1,11 @@
+[package]
+name = "hello-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+patchship-handler = { path = "../../../../sdk/rust" }
+serde_json = "1"
+
+[workspace]

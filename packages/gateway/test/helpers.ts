@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { MemoryStore, type Store } from "@patchship/store";
 import {
   type BaseManifest,
@@ -130,7 +131,7 @@ export class TestSite {
 
   async push(files: Files, options: PackOptions = {}) {
     const response = await this.send(
-      signed("POST", "/_patchship/push", pack(this.base, files, options), {
+      signed("POST", "/_patchship/push", gzipSync(pack(this.base, files, options)), {
         atMs: this.now ?? Date.now(),
       }),
     );

@@ -1,6 +1,7 @@
 import type { Store } from "@patchship/store";
 import { sha256 } from "./bytes.ts";
 import type { FileIndex } from "./gateway.ts";
+import { compileHandler, HANDLER_FOLDER, readLimits, runHandler } from "./handler.ts";
 import { contentType } from "./serve.ts";
 
 /** One year. Hashed files never change under the same name. */
@@ -16,6 +17,8 @@ export async function serveAsset(
   const missing = () =>
     new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const place = index[path];
+  // Handlers are code for the server. Their files are never sent out.
+  if (path.startsWith("_handlers/")) return missing();
   if (!place || (wantedHash !== undefined && place[0] !== wantedHash)) return missing();
   const [hash, packName, offset, size] = place;
   const pack = await store.readPack(packName);
@@ -37,3 +40,36 @@ export async function serveAsset(
     },
   });
 }
+
+/** Answers `/api/<name>` with a handler of the live version, if there is one. */
+export async function serveHandler(
+  name: string,
+  index: FileIndex,
+  store: Store,
+  request: Request,
+  variables: Record<string, string | undefined>,
+): Promise<Response> {
+  const read = async (path: string): Promise<Uint8Array | null> => {
+    const place = index[path];
+    if (!place) return null;
+    const [hash, packName, offset, size] = place;
+    const body = (await store.readPack(packName))?.slice(offset, offset + size);
+    if (!body || (await sha256(body)) !== hash) throw new Error(`${path} is missing or damaged.`);
+    return body;
+  };
+  const path = `${HANDLER_FOLDER}${name}.wasm`;
+  const place = index[path];
+  if (!place) return Response.json({ error: "not-found" }, { status: 404 });
+  const settings = await read(`${HANDLER_FOLDER}${name}.json`);
+  const limits = readLimits(settings && new TextDecoder().decode(settings));
+  const module = await compileHandler(place[0], limits, async () => {
+    const wasm = await read(path);
+    if (!wasm) throw new Error(`${path} is missing.`);
+    return wasm;
+  });
+  return runHandler(name, module, limits, request, variables);
+}
+
+/** `/api/hello` gives `hello`. */
+export const handlerName = (pathname: string): string | null =>
+  /^\/api\/([a-z0-9][a-z0-9-]*)$/.exec(pathname)?.[1] ?? null;

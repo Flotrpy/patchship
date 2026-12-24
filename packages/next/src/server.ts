@@ -1,4 +1,4 @@
-import { API_PREFIX, Gateway, parseKeys, serveAsset } from "@patchship/gateway";
+import { API_PREFIX, Gateway, parseKeys, serveAsset, serveHandler } from "@patchship/gateway";
 import base from "@patchship/next/base";
 import { revalidateTag } from "next/cache";
 import { after } from "next/server";
@@ -18,6 +18,13 @@ async function handle(
   const [first = "", hash = "", ...rest] = path;
   if (request.method === "GET" && first === "file") {
     return serveAsset(rest.join("/"), await readFileIndex(), openStore(), hash);
+  }
+  if (first === "handler" && hash !== "") {
+    const url = new URL(`/api/${hash}${new URL(request.url).search}`, request.url);
+    const { method, headers } = request;
+    const body = method === "GET" || method === "HEAD" ? null : await request.arrayBuffer();
+    const original = new Request(url, { method, headers, body });
+    return serveHandler(hash, await readFileIndex(), openStore(), original, process.env);
   }
   // The other public addresses of the gateway are only for sites with middleware.
   if (!["push", "undo", "status"].includes(first)) return notFound();
@@ -51,4 +58,4 @@ async function handle(
   return gateway.handleApi(signed);
 }
 
-export { handle as GET, handle as POST };
+export { handle as DELETE, handle as GET, handle as PATCH, handle as POST, handle as PUT };

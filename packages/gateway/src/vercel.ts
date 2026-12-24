@@ -8,7 +8,7 @@ import {
   rewrite,
   waitUntil,
 } from "@vercel/functions";
-import { serveAsset } from "./assets.ts";
+import { handlerName, serveAsset, serveHandler } from "./assets.ts";
 import { isDeveloper, openDeveloperLink } from "./developer.ts";
 import {
   API_PREFIX,
@@ -113,6 +113,14 @@ export async function handleApi(request: Request): Promise<Response> {
   const keys = parseKeys(process.env.PATCHSHIP_KEY);
   if (url.pathname === `${API_PREFIX}developer`) {
     return openDeveloperLink(request, keys, Date.now());
+  }
+  const handler = handlerName(url.pathname);
+  if (handler && handler !== "patchship") {
+    const developer = await isDeveloper(request, keys, Date.now());
+    const state = developer ? await newestState(store) : null;
+    const path = `_handlers/${handler}.wasm`;
+    const index = state ? fileIndex(state) : await findIndex(path, url);
+    return serveHandler(handler, index, store, request, process.env);
   }
   const asset = assetPath(url.pathname);
   if (asset) {

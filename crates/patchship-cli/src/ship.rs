@@ -14,6 +14,7 @@ use patchship_core::path::RelPath;
 
 use crate::api::{Api, Refused, Usage};
 use crate::config::Config;
+use crate::handlers::Handlers;
 use crate::worker::{Built, Worker};
 
 pub struct Shipper {
@@ -21,6 +22,7 @@ pub struct Shipper {
     config: Config,
     api: Api,
     worker: Worker,
+    handlers: Handlers,
     base_id: ContentHash,
     base: Tree,
     /// Sources of the deployment that the worker has not been told about yet.
@@ -111,7 +113,10 @@ fn fixed_addresses(overlay: &Overlay, base: &Tree) -> impl Iterator<Item = Reaso
 }
 
 /// Reads a finished build. Returns its files and where each one is on disk.
-fn read_build(folders: &[PathBuf]) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)> {
+fn read_build(
+    folders: &[PathBuf],
+    handlers: BTreeMap<RelPath, PathBuf>,
+) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)> {
     fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<RelPath, PathBuf>) -> Result<()> {
         for entry in fs::read_dir(folder)? {
             let path = entry?.path();
@@ -126,7 +131,7 @@ fn read_build(folders: &[PathBuf]) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)>
         }
         Ok(())
     }
-    let mut places = BTreeMap::new();
+    let mut places = handlers;
     for folder in folders.iter().filter(|folder| folder.is_dir()) {
         walk(folder, folder, &mut places)?;
     }
@@ -167,6 +172,7 @@ impl Shipper {
             root: root.to_path_buf(),
             api,
             worker,
+            handlers: Handlers::new(root),
             base_id: base.id,
             base: base.tree(),
             new_sources: base.next,
@@ -184,17 +190,26 @@ impl Shipper {
     }
 
     /// Builds once without shipping, so the first save is as fast as the rest.
-    pub fn warm_up(&mut self) -> Result<()> {
-        if let Built::Files(folders) = self.build()? {
-            self.last = Some(read_build(&folders)?.0);
+    pub fn warm_up(&mut self, index: &Index) -> Result<()> {
+        if let (Built::Files(folders), handlers) = self.build(index)? {
+            self.last = Some(read_build(&folders, handlers)?.0);
         }
         Ok(())
     }
 
-    fn build(&mut self) -> Result<Built> {
-        let built = self.worker.build(self.new_sources.as_ref())?;
+    /// Builds the site and the handlers at the same time.
+    fn build(&mut self, index: &Index) -> Result<(Built, BTreeMap<RelPath, PathBuf>)> {
+        let (handlers, limits) = (&self.handlers, &self.config.handlers);
+        let (worker, sources) = (&mut self.worker, self.new_sources.as_ref());
+        let (built, handlers) = std::thread::scope(|scope| {
+            let handlers = scope.spawn(|| handlers.build(index, limits));
+            let built = worker.build(sources);
+            let stopped = || Err(anyhow::anyhow!("The handler build stopped unexpectedly."));
+            (built, handlers.join().unwrap_or_else(|_| stopped()))
+        });
+        let built = built?;
         self.new_sources = None;
-        Ok(built)
+        Ok((built, handlers?))
     }
 
     pub fn ship(
@@ -211,14 +226,15 @@ impl Shipper {
             return Ok(Outcome::NeedsDeploy(reasons));
         }
 
-        let folders = match self.build()? {
+        let (built, handlers) = self.build(index)?;
+        let folders = match built {
             Built::Files(folders) => folders,
             Built::NeedsDeploy(texts) => {
                 let reasons = texts.into_iter().map(Reason::Other).collect();
                 return Ok(Outcome::NeedsDeploy(reasons));
             }
         };
-        let (tree, places) = read_build(&folders)?;
+        let (tree, places) = read_build(&folders, handlers)?;
         if self.last.as_ref() == Some(&tree) {
             return Ok(Outcome::NoChange);
         }
@@ -292,7 +308,7 @@ impl Shipper {
         let pack = encode_pack(header, &self.stored, |path| {
             fs::read(places.get(path)?).ok()
         })?;
-        Ok((self.api.push(&pack)?, pack.len()))
+        self.api.push(&pack)
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -407,7 +423,7 @@ mod tests {
             dir.path().join("public"),
             dir.path().join("missing"),
         ];
-        let (tree, places) = read_build(&folders).unwrap();
+        let (tree, places) = read_build(&folders, BTreeMap::new()).unwrap();
         let names: Vec<&str> = tree.0.keys().map(RelPath::as_str).collect();
         assert_eq!(names, ["assets/a.js", "index.html", "logo.svg"]);
         assert_eq!(places.len(), 3);

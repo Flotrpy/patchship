@@ -1,5 +1,6 @@
 //! Project settings and the upload key.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,8 @@ use anyhow::{Context, Result, bail};
 use patchship_core::change::{Framework, Host};
 use patchship_core::sign::UploadKey;
 use serde::{Deserialize, Serialize};
+
+use crate::handlers::Limits;
 
 pub const CONFIG_FILE: &str = "patchship.json";
 pub const KEY_VARIABLE: &str = "PATCHSHIP_KEY";
@@ -27,6 +30,9 @@ pub struct Config {
     /// The host's id of the store, so that `disconnect` can offer to delete it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub store: Option<String>,
+    /// Settings for handlers in `handlers/`, by name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub handlers: BTreeMap<String, Limits>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
