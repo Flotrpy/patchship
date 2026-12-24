@@ -17,10 +17,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  rust:
-    name: Rust (${{ matrix.os }})
+  test:
+    name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -28,7 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-wasip1 && rustup default stable
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
       - uses: actions/cache@v6
         with:
           path: |
@@ -36,19 +45,45 @@ jobs:
             target
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-${{ matrix.os }}-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo build --workspace --locked
+      - run: cargo build --locked -p patchship
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Rust and Go libraries
+        shell: bash
+        run: |
+          (cd sdk/rust && cargo test)
+          (cd sdk/go && go vet ./... && go test ./...)
+      - name: Browser
+        run: pnpm exec playwright install --with-deps chromium
+        if: runner.os != 'Windows'
+      - name: Vite and the reported problems, in a real browser
+        run: node packages/vite/test/e2e.mjs
+      - name: Next.js, in a real browser
+        run: node packages/next/test/gate.mjs
 
-  commits:
-    name: Commit messages
+  honest:
+    name: Audit, numbers and commit messages
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - name: Known security problems in packages
+        run: pnpm audit --prod
+      - name: Known security problems in crates
+        run: |
+          curl -sSfL "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz" | tar xz --strip-components=1
+          ./cargo-audit audit
+      - name: The speed table matches the measurements
+        run: node scripts/speed-table.mjs --check
       - name: Refuse attribution lines
         run: |
           if git log --format=%B | grep -iE 'co-authored-by|claude|generated with'; then
