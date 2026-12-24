@@ -188,15 +188,24 @@ the last live version keep answering after a deploy.
 
 ## 21. Standard Go instead of TinyGo
 
-Measured on 24 Dec 2026 on Windows 11 with a Ryzen 7 7700X, for a handler that
+Measured on 24 Dec 2026 on Windows 11 with a Core i5-1155G7 laptop, for a handler that
 reads and writes JSON. Three rebuilds after a one-line edit each:
 
-| Compiler | Rebuild | Size |
-| --- | --- | --- |
-| Go 1.27.0 | 2.3 s | 4.4 MB, uploaded with gzip |
+| Compiler      | Rebuild                 | Size                           |
+| ------------- | ----------------------- | ------------------------------ |
+| Go 1.27.0     | 2.3 s                   | 4.4 MB, uploaded with gzip     |
 | TinyGo 0.45.0 | about 60 s, then failed | none, it also needs `wasm-opt` |
-| Rust 1.100.1 | 3.1 to 3.5 s | 0.15 MB |
+| Rust 1.100.1  | 3.1 to 3.5 s            | 0.15 MB                        |
 
-Starting `rustc` alone takes 0.3 s here, and leaving out the `rustup` wrapper saves
-only 0.3 s of the total. The goal of 2 seconds from save to live is not realistic
-for handlers on this computer.
+These times were taken while the computer was slow, and they were misleading. In the
+benchmark later that day, with 50 saves each on a real site, a Rust handler was live after
+1.50 s and a Go handler after 1.91 s in the middle case, including compiling and
+uploading. The comparison with TinyGo still holds, because all three ran under the same
+conditions.
+
+## 22. Hosts can take a test for an attack
+
+The page-load benchmark first sent 200 quick requests to two test sites. Vercel's automatic
+protection then asked every program to prove that it is human, for about 20 minutes. The
+protection was left alone and the test was slowed down. The same thing can happen to a
+user who turns on Attack Mode, so the command recognizes that answer and explains it.
