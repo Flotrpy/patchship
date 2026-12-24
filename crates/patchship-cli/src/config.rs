@@ -21,6 +21,12 @@ pub struct Config {
     pub framework: FrameworkName,
     /// The address of the live site, without a slash at the end.
     pub url: String,
+    /// The host's id of the project. The upload key is saved under it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub project: Option<String>,
+    /// The host's id of the store, so that `disconnect` can offer to delete it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub store: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +60,16 @@ impl Config {
         }
     }
 
+    /// What the upload key is called in the keychain.
+    pub fn key_name(&self) -> String {
+        self.project.clone().unwrap_or_else(|| self.url.clone())
+    }
+
+    pub fn save(&self, root: &Path) -> Result<()> {
+        let text = serde_json::to_string_pretty(self)? + "\n";
+        fs::write(root.join(CONFIG_FILE), text).context("patchship.json could not be written.")
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         let path = root.join(CONFIG_FILE);
         let text = fs::read_to_string(&path).with_context(|| {
@@ -84,21 +100,23 @@ pub fn find_root(start: &Path) -> Option<PathBuf> {
 pub fn load_key(config: &Config) -> Result<UploadKey> {
     let text = match std::env::var(KEY_VARIABLE) {
         Ok(text) => text,
-        Err(_) => keychain(&config.url)?.get_password().with_context(|| {
-            format!(
-                "There is no upload key for {} on this computer. Run `patchship connect`, \
+        Err(_) => keychain(&config.key_name())?
+            .get_password()
+            .with_context(|| {
+                format!(
+                    "There is no upload key for {} on this computer. Run `patchship connect`, \
                  or set {KEY_VARIABLE} in CI.",
-                config.url
-            )
-        })?,
+                    config.url
+                )
+            })?,
     };
     // While a key is being replaced, the variable may hold two. The first is new.
     let first = text.split(',').next().unwrap_or_default();
     Ok(UploadKey::parse(first)?)
 }
 
-pub fn keychain(url: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new("patchship", url).context("The system keychain could not be opened.")
+pub fn keychain(name: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new("patchship", name).context("The system keychain could not be opened.")
 }
 
 #[cfg(test)]

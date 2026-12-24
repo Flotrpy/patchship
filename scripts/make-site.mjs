@@ -2,13 +2,24 @@
 // packed inside it. Used for tests on real hosts, where the workspace is missing.
 //
 //   node scripts/make-site.mjs vite-react ../my-test-site
+//   node scripts/make-site.mjs vite-react ../my-test-site --plain
+//
+// `--plain` takes PatchShip out of the code again, to test `patchship connect`.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const [example, target] = process.argv.slice(2);
+const [example, target, option] = process.argv.slice(2);
 if (!example || !target) throw new Error("Usage: make-site.mjs <example> <new folder>");
 const site = resolve(target);
 if (existsSync(site)) throw new Error(`${site} already exists.`);
@@ -50,4 +61,20 @@ json.dependencies = { ...json.dependencies, ...packed };
 // The packages depend on each other, and those versions are not on npm.
 json.overrides = Object.fromEntries(Object.keys(packed).map((name) => [name, `$${name}`]));
 writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`);
+if (option === "--plain") {
+  const edits = {
+    "vite.config.ts": [/import patchship.*\n/, ", patchship()"],
+    "next.config.ts": [/import \{ withPatchShip.*\n/, "withPatchShip(", /\)(?=;\s*$)/],
+    "app/layout.tsx": [/import \{ PatchShip.*\n/, "<PatchShip>", "</PatchShip>"],
+  };
+  for (const [name, parts] of Object.entries(edits)) {
+    const file = join(site, name);
+    if (!existsSync(file)) continue;
+    writeFileSync(
+      file,
+      parts.reduce((text, part) => text.replace(part, ""), readFileSync(file, "utf8")),
+    );
+  }
+  rmSync(join(site, "app/api/patchship"), { recursive: true, force: true });
+}
 console.log(site);

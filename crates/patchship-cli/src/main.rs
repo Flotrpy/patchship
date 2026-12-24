@@ -2,8 +2,11 @@
 
 mod api;
 mod config;
+mod connect;
 mod output;
+mod plan;
 mod ship;
+mod vercel;
 mod worker;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -36,6 +39,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Connect this project to its site
+    Connect {
+        /// Do not ask. For scripts, after `vercel login` and `vercel link`
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Remove PatchShip and leave the normal site working
+    Disconnect {
+        /// Do not ask before removing anything
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Watch files and ship each save to the live site
     Live {
         /// Do not ask before changing the live site
@@ -78,6 +93,11 @@ fn run(cli: Cli) -> Result<()> {
     };
     let start = std::path::absolute(start)?;
     let root = find_root(&start).unwrap_or(start);
+    match cli.command {
+        Command::Connect { yes } => return connect::connect(&root, yes),
+        Command::Disconnect { yes } => return connect::disconnect(&root, yes),
+        _ => {}
+    }
     let config = Config::load(&root)?;
     let api = Api::new(&config.url, load_key(&config)?);
     let site = Site { root, config, api };
@@ -87,11 +107,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Undo => undo(&site),
         Command::History => history(&site),
         Command::Status => status(&site),
+        Command::Connect { .. } | Command::Disconnect { .. } => unreachable!("handled above"),
     }
 }
 
 /// Asks once. Without a terminal there is nobody to ask, so `--yes` is needed.
-fn confirm(question: &str) -> Result<bool> {
+pub fn ask(question: &str) -> Result<bool> {
     if !std::io::stdin().is_terminal() {
         bail!("Add --yes to run this without a terminal.");
     }
@@ -111,7 +132,7 @@ fn now_ms() -> u64 {
 fn live(site: Site, yes: bool, no_open: bool) -> Result<()> {
     let Site { root, config, api } = site;
     println!("Each save will change {} for every visitor.", config.url);
-    if !yes && !confirm("Continue?")? {
+    if !yes && !ask("Continue?")? {
         println!("Nothing was changed.");
         return Ok(());
     }

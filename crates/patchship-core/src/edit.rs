@@ -260,7 +260,12 @@ pub fn remove_vercel_rewrites(source: &str) -> Option<String> {
         return Some(source.to_owned());
     };
     if let Some(list) = config.get_mut("rewrites").and_then(Value::as_array_mut) {
+        let count = list.len();
         list.retain(|rule| rule["destination"] != FUNCTION);
+        if list.len() == count {
+            // Nothing of ours is in there, so not even its spacing changes.
+            return Some(source.to_owned());
+        }
         if list.is_empty() {
             config.remove("rewrites");
         }
@@ -429,6 +434,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             None,
             "our own file can be deleted"
         );
+        let foreign = "{ \"rewrites\": [ {\"source\":\"/a\",\"destination\":\"/b\"} ] }";
+        assert_eq!(remove_vercel_rewrites(foreign).as_deref(), Some(foreign));
         assert!(add_vercel_rewrites(Some("{ \"routes\": [] }")).is_err());
         assert!(add_vercel_rewrites(Some("// comment\n{}")).is_err());
     }
