@@ -35,7 +35,10 @@ const SITE = "http://localhost:4810";
 
 // A copy, so that the example itself is never edited.
 // The real path, because Windows can give a shortened one like RUNNER~1.
-const work = realpathSync.native(mkdtempSync(join(tmpdir(), "patchship-e2e-")));
+// GitHub's own folder is on the same drive as the repository. Tailwind does not
+// find packages through a link to another drive.
+const temporary = process.env.RUNNER_TEMP ?? tmpdir();
+const work = realpathSync.native(mkdtempSync(join(temporary, "patchship-e2e-")));
 const app = join(work, "app");
 const skipped = new Set(["node_modules", "dist", ".patchship", "handlers"]);
 cpSync(example, app, { recursive: true, filter: (path) => !skipped.has(basename(path)) });
