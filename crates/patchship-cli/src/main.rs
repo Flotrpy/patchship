@@ -5,9 +5,12 @@ mod check;
 mod config;
 mod connect;
 mod handlers;
+mod host;
+mod netlify;
 mod output;
 mod plan;
 mod ship;
+mod tool;
 mod vercel;
 mod watch;
 mod worker;
@@ -133,14 +136,19 @@ fn run(cli: Cli) -> Result<()> {
 
 /// Asks once. Without a terminal there is nobody to ask, so `--yes` is needed.
 pub fn ask(question: &str) -> Result<bool> {
+    let answer = prompt(&format!("{question} [y/N]"))?;
+    Ok(matches!(answer.to_lowercase().as_str(), "y" | "yes"))
+}
+
+pub fn prompt(question: &str) -> Result<String> {
     if !std::io::stdin().is_terminal() {
         bail!("Add --yes to run this without a terminal.");
     }
-    print!("{question} [y/N] ");
+    print!("{question} ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    Ok(answer.trim().to_owned())
 }
 
 pub fn now_ms() -> u64 {
