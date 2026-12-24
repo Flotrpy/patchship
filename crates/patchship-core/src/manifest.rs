@@ -92,6 +92,9 @@ pub struct PushHeader {
     /// The version that was live when the build started. The gateway refuses
     /// the push when another save went live first.
     pub parent: Option<String>,
+    /// Shown only to the developer, see `patchship dev`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
     pub overlay: Overlay,
     /// Source files that were saved, shown by `patchship history`.
     pub sources: Vec<RelPath>,
@@ -204,6 +207,7 @@ mod tests {
             protocol: PROTOCOL,
             base: ContentHash::of(b"base"),
             parent: Some("v1".into()),
+            preview: false,
             overlay,
             sources: vec![path("src/Button.tsx")],
             bodies: vec![],

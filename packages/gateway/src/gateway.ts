@@ -182,6 +182,9 @@ export class Gateway {
     if (unusedPacks.length > 0) {
       this.#options.background(store.deletePacks(unusedPacks).catch(() => {}));
     }
+    if (pack.header.preview) {
+      return json({ live: pushed.version.id, fresh: true, usage: next.usage });
+    }
     return this.#changed(next, [packName, body]);
   }
 
@@ -217,6 +220,12 @@ export class Gateway {
       deployment,
       base,
       usage: state.usage,
+      // What visitors should be getting, for `patchship status --check`.
+      expected: Object.fromEntries(
+        Object.entries(activeVersion(state, deployment)?.files ?? {})
+          .filter(([path]) => !path.startsWith("_handlers/"))
+          .map(([path, file]) => [path, file.hash]),
+      ),
       stored: Object.keys(state.bodies),
       versions: state.versions.map(({ files, removed, ...version }) => ({
         ...version,
@@ -235,9 +244,9 @@ export async function buildView(
   store: Store,
   deployment: string,
   uploaded?: [name: string, pack: Uint8Array],
+  version = activeVersion(state, deployment),
 ): Promise<LiveView> {
   const { revision } = state;
-  const version = activeVersion(state, deployment);
   if (!version) return { revision, deployment, version: null, files: {}, removed: [] };
   const view: LiveView = {
     revision,

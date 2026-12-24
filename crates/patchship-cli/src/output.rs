@@ -23,7 +23,8 @@ pub fn outcome(outcome: &Outcome, sources: &[RelPath], config: &Config) {
         Outcome::NoChange => println!("no change   the site would look the same, nothing was sent"),
         Outcome::Live(shipped) => {
             println!(
-                "live {:<6} {}, {} sent, {}  {}",
+                "{} {:<6} {}, {} sent, {}  {}",
+                if shipped.preview { "preview" } else { "live" },
                 shipped.version,
                 count(shipped.files, "file"),
                 bytes(shipped.bytes as u64),
@@ -43,6 +44,13 @@ pub fn outcome(outcome: &Outcome, sources: &[RelPath], config: &Config) {
             println!("  Run: {}", config.host().deploy_command());
         }
     }
+}
+
+/// Next.js compiles shared packages into the site, which PatchShip cannot do yet.
+pub fn shared_code(path: &RelPath, config: &Config) {
+    println!("not live    {} needs a normal deploy:", config.url);
+    println!("  - {path} is outside of the Next.js app");
+    println!("  Run: {}", config.host().deploy_command());
 }
 
 pub fn freshness(fresh: bool) {

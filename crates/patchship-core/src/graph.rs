@@ -182,6 +182,38 @@ impl Graph {
         found
     }
 
+    /// Imports that only work where file names ignore upper and lower case, as
+    /// on Windows and macOS, but fail on the Linux computers of the hosts.
+    pub fn wrong_case(&self, index: &Index) -> Vec<(RelPath, String, RelPath)> {
+        let names: HashMap<String, &RelPath> = index
+            .iter()
+            .map(|(path, _)| (path.as_str().to_lowercase(), path))
+            .collect();
+        let mut found = Vec::new();
+        for (user, node) in &self.nodes {
+            for file in &node.files {
+                if index.get(file).is_none()
+                    && let Some(real) = names.get(&file.as_str().to_lowercase())
+                {
+                    found.push((user.clone(), file.to_string(), (*real).clone()));
+                }
+            }
+            for missing in &node.missing {
+                let Some(target) = join(user, missing) else {
+                    continue;
+                };
+                let target = target.to_lowercase();
+                let real = ["", ".tsx", ".ts", ".jsx", ".js", ".css"]
+                    .iter()
+                    .find_map(|ending| names.get(&format!("{target}{ending}")));
+                if let Some(real) = real {
+                    found.push((user.clone(), missing.clone(), (*real).clone()));
+                }
+            }
+        }
+        found
+    }
+
     /// All npm packages used anywhere in the project.
     pub fn packages(&self) -> BTreeSet<&str> {
         self.nodes
@@ -262,6 +294,22 @@ impl Graph {
             .filter_map(|candidate| RelPath::new(candidate).ok())
             .find(|candidate| index.get(candidate).is_some())
     }
+}
+
+/// `src/App.tsx` and `../lib/a` give `lib/a`.
+fn join(user: &RelPath, specifier: &str) -> Option<String> {
+    let mut parts: Vec<&str> = user.as_str().split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// Windows returns `\\?\C:\...` from `canonicalize`, which the resolver never does.
@@ -453,6 +501,55 @@ mod tests {
                 all.iter().map(ToString::to_string).collect::<Vec<_>>()
             });
         }
+    }
+
+    #[test]
+    fn problem_5_finds_imports_with_the_wrong_case() {
+        let site = Site::new(&[
+            (
+                "src/App.tsx",
+                r#"import "./button"; import "./Card"; import "./gone";"#,
+            ),
+            ("src/Button.tsx", ""),
+            ("src/Card.tsx", ""),
+        ]);
+        // Windows and macOS find `./button`, Linux does not. Both must be reported.
+        let found = site.graph.wrong_case(&site.index);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0.as_str(), "src/App.tsx");
+        assert_eq!(found[0].2.as_str(), "src/Button.tsx");
+    }
+
+    #[test]
+    fn problem_6_a_change_reaches_only_the_apps_that_use_it() {
+        let site = Site::new(&[
+            (
+                "packages/ui/package.json",
+                r#"{ "name": "ui", "main": "./Button.tsx" }"#,
+            ),
+            ("packages/ui/Button.tsx", ""),
+            (
+                "apps/shop/main.tsx",
+                r#"import "../../packages/ui/Button";"#,
+            ),
+            ("apps/blog/main.tsx", r#"import "./post";"#),
+            ("apps/blog/post.tsx", ""),
+        ]);
+        let shared = site.affected("packages/ui/Button.tsx");
+        assert!(shared.iter().any(|path| path.starts_with("apps/shop/")));
+        assert!(!shared.iter().any(|path| path.starts_with("apps/blog/")));
+        assert!(
+            site.affected("apps/blog/post.tsx")
+                .iter()
+                .all(|path| path.starts_with("apps/blog/"))
+        );
+        let blog = site.index.below("apps/blog");
+        assert_eq!(
+            blog.iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            ["main.tsx", "post.tsx"]
+        );
     }
 
     #[test]

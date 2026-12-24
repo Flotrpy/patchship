@@ -9,7 +9,7 @@ import {
   waitUntil,
 } from "@vercel/functions";
 import { handlerName, serveAsset, serveHandler } from "./assets.ts";
-import { isDeveloper, openDeveloperLink } from "./developer.ts";
+import { type DeveloperMode, developerMode, openDeveloperLink } from "./developer.ts";
 import {
   API_PREFIX,
   type BaseManifest,
@@ -21,7 +21,7 @@ import {
   servePage,
 } from "./gateway.ts";
 import { parseKeys } from "./sign.ts";
-import { parseState, type State } from "./state.ts";
+import { activeVersion, parseState, previewVersion, type State } from "./state.ts";
 
 const TAG = "patchship-live";
 /** If the live view takes longer than this, visitors get the deployment. */
@@ -116,7 +116,7 @@ export async function handleApi(request: Request): Promise<Response> {
   }
   const handler = handlerName(url.pathname);
   if (handler && handler !== "patchship") {
-    const developer = await isDeveloper(request, keys, Date.now());
+    const developer = await developerMode(request, keys, Date.now());
     const state = developer ? await newestState(store) : null;
     const path = `_handlers/${handler}.wasm`;
     const index = state ? fileIndex(state) : await findIndex(path, url);
@@ -124,7 +124,7 @@ export async function handleApi(request: Request): Promise<Response> {
   }
   const asset = assetPath(url.pathname);
   if (asset) {
-    const developer = await isDeveloper(request, keys, Date.now());
+    const developer = await developerMode(request, keys, Date.now());
     const state = developer ? await newestState(store) : null;
     const index = state ? fileIndex(state) : await findIndex(asset.path, url);
     return serveAsset(asset.path, index, store, asset.hash);
@@ -180,10 +180,13 @@ function assetPath(pathname: string): { path: string; hash?: string } | null {
 }
 
 /** Always up to date, at the cost of one store read. */
-async function newestView(): Promise<LiveView | null> {
+async function newestView(mode: DeveloperMode): Promise<LiveView | null> {
   const store = new VercelBlobStore();
   const state = await newestState(store);
-  return state && buildView(state, store, deployment());
+  if (!state) return null;
+  const id = deployment();
+  const version = mode === "preview" ? previewVersion(state, id) : activeVersion(state, id);
+  return buildView(state, store, id, undefined, version);
 }
 
 async function liveView(url: URL): Promise<LiveView | null> {
@@ -204,8 +207,8 @@ export async function handlePage(request: Request, options: PageOptions): Promis
   try {
     const url = new URL(request.url);
     const keys = parseKeys(process.env.PATCHSHIP_KEY);
-    const developer = await isDeveloper(request, keys, Date.now());
-    const view = await (developer ? newestView() : liveView(url));
+    const developer = await developerMode(request, keys, Date.now());
+    const view = await (developer ? newestView(developer) : liveView(url));
     if (!view) return next();
     const result = servePage(view, request, { deployment: deployment(), ...options });
     if (!result) return next();

@@ -1,6 +1,7 @@
 //! The `patchship` command.
 
 mod api;
+mod check;
 mod config;
 mod connect;
 mod handlers;
@@ -8,20 +9,17 @@ mod output;
 mod plan;
 mod ship;
 mod vercel;
+mod watch;
 mod worker;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use patchship_core::change::Framework;
-use patchship_core::index::Delta;
-use patchship_core::path::RelPath;
 use patchship_core::project::Project;
-use patchship_core::watch::ProjectWatcher;
 
 use crate::api::Api;
 use crate::config::{Config, find_root, load_key};
@@ -61,6 +59,12 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
+    /// Watch files and ship each save to a private preview
+    Dev {
+        /// Do not open the preview in the browser
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Ship the current changes once
     Push,
     /// Go back to the previous version
@@ -68,7 +72,19 @@ enum Command {
     /// List versions with their time and changed files
     History,
     /// Show what is live now
-    Status,
+    Status {
+        /// Also load the site like a visitor and compare
+        #[arg(long)]
+        check: bool,
+    },
+    /// Look for problems before anything ships, and explain each fix
+    Doctor,
+    /// Replace the upload key, for example after it leaked
+    RotateKey {
+        /// Do not ask before changing the key
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 struct Site {
@@ -97,18 +113,21 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Connect { yes } => return connect::connect(&root, yes),
         Command::Disconnect { yes } => return connect::disconnect(&root, yes),
+        Command::RotateKey { yes } => return connect::rotate_key(&root, yes),
+        Command::Doctor => return check::doctor(&root),
+        Command::Live { yes, no_open } => return watch::live(&root, yes, no_open),
+        Command::Dev { no_open } => return watch::dev(&root, no_open),
         _ => {}
     }
     let config = Config::load(&root)?;
     let api = Api::new(&config.url, load_key(&config)?);
     let site = Site { root, config, api };
     match cli.command {
-        Command::Live { yes, no_open } => live(site, yes, no_open),
         Command::Push => push(site),
         Command::Undo => undo(&site),
         Command::History => history(&site),
-        Command::Status => status(&site),
-        Command::Connect { .. } | Command::Disconnect { .. } => unreachable!("handled above"),
+        Command::Status { check } => status(&site, check),
+        _ => unreachable!("handled above"),
     }
 }
 
@@ -124,75 +143,17 @@ pub fn ask(question: &str) -> Result<bool> {
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
-}
-
-fn live(site: Site, yes: bool, no_open: bool) -> Result<()> {
-    let Site { root, config, api } = site;
-    println!("Each save will change {} for every visitor.", config.url);
-    if !yes && !ask("Continue?")? {
-        println!("Nothing was changed.");
-        return Ok(());
-    }
-    // A Vite site answers visitors from a cache that is a moment behind, so the
-    // developer's browser gets a signed link. Next.js renews its pages instead.
-    let needs_link = config.framework() != Framework::Next;
-    let link = if needs_link {
-        load_key(&config)?.developer_link(&config.url, now_ms() / 1000)
-    } else {
-        config.url.clone()
-    };
-    let mut watcher = ProjectWatcher::start(&root)?;
-    let mut project = Project::open(&root);
-    let mut shipper = Shipper::start(&root, config.clone(), api, project.index())?;
-    if let Err(error) = shipper.warm_up(project.index()) {
-        // The project may be broken right now. The next save can fix it.
-        eprintln!("{error:#}\nThe live site was not changed.");
-    }
-    let _ = project.save_cache();
-    let opened = !no_open && webbrowser::open(&link).is_ok();
-    if !opened && needs_link {
-        println!("Open this once, so that your browser shows each save at once:\n  {link}");
-    }
-    println!("Watching for saves. Press Ctrl+C to stop.");
-    loop {
-        let Some(batch) = watcher.next_batch(Duration::from_secs(3600)) else {
-            continue;
-        };
-        let delta = project.apply(&batch);
-        let settings_only = delta.is_empty()
-            && !batch
-                .paths
-                .iter()
-                .any(|path| path.file_name().starts_with(".env"));
-        if settings_only {
-            continue;
-        }
-        let sources = saved_files(&delta);
-        match shipper.ship(project.index(), sources.clone(), batch.started) {
-            Ok(outcome) => output::outcome(&outcome, &sources, &config),
-            Err(error) => eprintln!("{error:#}\nThe live site was not changed by this save."),
-        }
-        let _ = project.save_cache();
-    }
-}
-
-fn saved_files(delta: &Delta) -> Vec<RelPath> {
-    let mut files: Vec<RelPath> = delta.paths().cloned().collect();
-    files.sort_unstable();
-    files.dedup();
-    files.truncate(20);
-    files
 }
 
 fn push(site: Site) -> Result<()> {
     let Site { root, config, api } = site;
     let started = Instant::now();
     let project = Project::open(&root);
-    let mut shipper = Shipper::start(&root, config.clone(), api, project.index())?;
+    let mut shipper = Shipper::start(&root, config.clone(), api, project.index(), false)?;
     let outcome = shipper.ship(project.index(), Vec::new(), started)?;
     output::outcome(&outcome, &[], &config);
     match outcome {
@@ -221,8 +182,11 @@ fn history(site: &Site) -> Result<()> {
     Ok(())
 }
 
-fn status(site: &Site) -> Result<()> {
+fn status(site: &Site, check: bool) -> Result<()> {
     let status = site.api.status()?;
     print!("{}", output::status(&status, &site.config, now_ms()));
+    if check {
+        check::compare_live(&site.api, &status, &site.config)?;
+    }
     Ok(())
 }

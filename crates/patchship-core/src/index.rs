@@ -178,6 +178,19 @@ impl Index {
         self.files.iter()
     }
 
+    /// The part of the index below one folder, with paths relative to it. Used
+    /// for one app of a monorepo.
+    pub fn below(&self, folder: &str) -> Self {
+        let inside = |(path, entry): (&RelPath, &Entry)| {
+            let rest = path.as_str().strip_prefix(folder)?.strip_prefix('/')?;
+            Some((RelPath::new(rest).ok()?, entry.clone()))
+        };
+        Self {
+            files: self.files.iter().filter_map(inside).collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.files.len()
     }

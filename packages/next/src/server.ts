@@ -1,6 +1,14 @@
-import { API_PREFIX, Gateway, parseKeys, serveAsset, serveHandler } from "@patchship/gateway";
+import {
+  API_PREFIX,
+  Gateway,
+  parseKeys,
+  readDeveloperLink,
+  serveAsset,
+  serveHandler,
+} from "@patchship/gateway";
 import base from "@patchship/next/base";
 import { revalidateTag } from "next/cache";
+import { draftMode } from "next/headers";
 import { after } from "next/server";
 import { deployment, LIVE_TAG, openStore, readFileIndex } from "./live.ts";
 
@@ -18,6 +26,19 @@ async function handle(
   const [first = "", hash = "", ...rest] = path;
   if (request.method === "GET" && first === "file") {
     return serveAsset(rest.join("/"), await readFileIndex(), openStore(), hash);
+  }
+  if (request.method === "GET" && first === "developer") {
+    const draft = await draftMode();
+    const signedFor = new URL(request.url);
+    signedFor.host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
+    const keys = parseKeys(process.env.PATCHSHIP_KEY);
+    const mode = await readDeveloperLink(new Request(signedFor), keys, Date.now());
+    if (mode === "preview") draft.enable();
+    if (signedFor.searchParams.has("leave")) draft.disable();
+    return new Response(null, {
+      status: 302,
+      headers: { location: "/", "cache-control": "no-store" },
+    });
   }
   if (first === "handler" && hash !== "") {
     const url = new URL(`/api/${hash}${new URL(request.url).search}`, request.url);

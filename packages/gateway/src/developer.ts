@@ -7,6 +7,9 @@ import type { UploadKey } from "./sign.ts";
  * cookie. It only makes page requests skip the cache. It cannot change the site.
  */
 const COOKIE = "patchship-developer";
+
+/** `live` shows each save at once. `preview` shows what `patchship dev` ships. */
+export type DeveloperMode = "live" | "preview";
 const LINK_SECONDS = 300;
 const COOKIE_SECONDS = 12 * 3600;
 
@@ -40,9 +43,27 @@ async function isValid(
   return false;
 }
 
-/** The part after `?token=` in the link that `patchship live` opens. */
-export const developerLinkToken = (key: UploadKey, host: string, nowMs: number) =>
-  createToken(key, "link", host, Math.floor(nowMs / 1000) + LINK_SECONDS);
+/** The part after `?token=` in the links that `live` and `dev` open. */
+export const developerLinkToken = (
+  key: UploadKey,
+  host: string,
+  nowMs: number,
+  mode: DeveloperMode = "live",
+) => createToken(key, `link ${mode}`, host, Math.floor(nowMs / 1000) + LINK_SECONDS);
+
+/** Which kind of fresh link this is, or `null` for an old or wrong one. */
+export async function readDeveloperLink(
+  request: Request,
+  keys: UploadKey[],
+  nowMs: number,
+): Promise<DeveloperMode | null> {
+  const url = new URL(request.url);
+  const token = url.searchParams.get("token") ?? "";
+  for (const mode of ["live", "preview"] as const) {
+    if (await isValid(token, keys, `link ${mode}`, url.host, nowMs)) return mode;
+  }
+  return null;
+}
 
 /** Trades a fresh link for the cookie, then shows the site. */
 export async function openDeveloperLink(
@@ -51,26 +72,32 @@ export async function openDeveloperLink(
   nowMs: number,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const key = keys[0];
-  const token = url.searchParams.get("token") ?? "";
   const headers = new Headers({ location: "/", "cache-control": "no-store" });
-  if (request.method === "GET" && key && (await isValid(token, keys, "link", url.host, nowMs))) {
+  const flags = "Path=/; HttpOnly; Secure; SameSite=Lax";
+  if (url.searchParams.has("leave")) headers.set("set-cookie", `${COOKIE}=; Max-Age=0; ${flags}`);
+  const key = keys[0];
+  const mode = request.method === "GET" && key && (await readDeveloperLink(request, keys, nowMs));
+  if (mode) {
     const expires = Math.floor(nowMs / 1000) + COOKIE_SECONDS;
-    const value = await createToken(key, "cookie", url.host, expires);
-    const flags = `Path=/; Max-Age=${COOKIE_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
-    headers.set("set-cookie", `${COOKIE}=${value}; ${flags}`);
+    const value = await createToken(key, `cookie ${mode}`, url.host, expires);
+    headers.set("set-cookie", `${COOKIE}=${value}; Max-Age=${COOKIE_SECONDS}; ${flags}`);
   }
   // An old or wrong link simply shows the site.
   return new Response(null, { status: 302, headers });
 }
 
-export async function isDeveloper(
+/** What the visitor's cookie asks for. `null` for everybody else. */
+export async function developerMode(
   request: Request,
   keys: UploadKey[],
   nowMs: number,
-): Promise<boolean> {
+): Promise<DeveloperMode | null> {
   const cookies = request.headers.get("cookie") ?? "";
   const value = new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(cookies)?.[1];
-  if (!value) return false;
-  return isValid(value, keys, "cookie", new URL(request.url).host, nowMs);
+  if (!value) return null;
+  const { host } = new URL(request.url);
+  for (const mode of ["live", "preview"] as const) {
+    if (await isValid(value, keys, `cookie ${mode}`, host, nowMs)) return mode;
+  }
+  return null;
 }

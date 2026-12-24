@@ -26,6 +26,8 @@ export interface State {
   revision: number;
   /** `null` means the plain deployment is live. */
   live: string | null;
+  /** What `patchship dev` shows. Only a signed link leads to it. */
+  preview?: string | null;
   versions: Version[];
   /** Where each stored file is: pack name, offset and size, by hash. */
   bodies: Record<string, [pack: string, offset: number, size: number]>;
@@ -54,6 +56,12 @@ export function parseState(text: string): State {
 
 export const liveVersion = (state: State): Version | undefined =>
   state.versions.find((version) => version.id === state.live);
+
+/** What a visitor with a preview cookie gets: the preview, or else what is live. */
+export function previewVersion(state: State, deployment: string): Version | undefined {
+  const version = state.versions.find((candidate) => candidate.id === state.preview);
+  return version?.deployment === deployment ? version : activeVersion(state, deployment);
+}
 
 /** The live version, but only if it belongs to the deployment that is running. */
 export function activeVersion(state: State, deployment: string): Version | undefined {
@@ -109,7 +117,8 @@ export function applyPush(state: State, push: Push): { state: State; version: Ve
   const nonces = useNonce(state, push.signed, push.now);
   // After a normal deploy the old live version no longer counts.
   const parent = activeVersion(state, push.deployment)?.id ?? null;
-  if (header.parent !== parent) throw conflict();
+  // A preview changes nothing for visitors, so the newest one simply wins.
+  if (!header.preview && header.parent !== parent) throw conflict();
 
   const bodies = { ...state.bodies };
   for (const [hash, { offset, size }] of offsets) bodies[hash] ??= [push.packName, offset, size];
@@ -132,11 +141,11 @@ export function applyPush(state: State, push: Push): { state: State; version: Ve
   const next: State = {
     ...state,
     revision,
-    live: version.id,
+    ...(header.preview ? { preview: version.id } : { live: version.id }),
     versions: [...state.versions, version],
     bodies,
     nonces,
-    usage: countWrites(state, push.now, 1, offsets.size > 0 ? 2 : 1),
+    usage: countWrites(state, push.now, header.preview ? 0 : 1, offsets.size > 0 ? 2 : 1),
   };
   return { state: next, version };
 }
@@ -173,6 +182,7 @@ export function prune(state: State, now: number): { state: State; unusedPacks: s
     const replacedAt = state.versions[index + 1]?.at ?? now;
     return (
       version === live ||
+      version.id === state.preview ||
       version.id === live?.parent ||
       index >= state.versions.length - KEEP_VERSIONS ||
       now - replacedAt < KEEP_FILES_MS

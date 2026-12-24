@@ -29,6 +29,7 @@ export function manifest(files: Files): BaseManifest {
 export interface PackOptions {
   parent?: string | null;
   known?: Set<string>;
+  preview?: boolean;
   edit?: (header: Record<string, unknown>) => void;
 }
 
@@ -46,6 +47,7 @@ export function pack(base: Files, files: Files, options: PackOptions = {}): Uint
     protocol: 1,
     base: from.id,
     parent: options.parent ?? null,
+    ...(options.preview ? { preview: true } : {}),
     overlay: {
       files: Object.fromEntries(changed),
       removed: Object.keys(base).filter((path) => !(path in files)),

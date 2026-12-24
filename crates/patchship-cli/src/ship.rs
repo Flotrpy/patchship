@@ -33,6 +33,8 @@ pub struct Shipper {
     seen: BTreeSet<String>,
     stored: BTreeSet<ContentHash>,
     guard: Guard,
+    /// Ships to the private preview instead of the live site.
+    preview: bool,
     last: Option<Tree>,
 }
 
@@ -45,6 +47,8 @@ pub enum Outcome {
 
 pub struct Shipped {
     pub version: String,
+    /// Only the developer sees it.
+    pub preview: bool,
     pub files: usize,
     pub bytes: usize,
     pub took: Duration,
@@ -145,7 +149,13 @@ fn read_build(
 }
 
 impl Shipper {
-    pub fn start(root: &Path, config: Config, api: Api, index: &Index) -> Result<Self> {
+    pub fn start(
+        root: &Path,
+        config: Config,
+        api: Api,
+        index: &Index,
+        preview: bool,
+    ) -> Result<Self> {
         let status = api.status()?;
         let Some(base) = status.base else {
             bail!(
@@ -184,6 +194,7 @@ impl Shipper {
             live: status.live,
             stored: status.stored,
             guard,
+            preview,
             last: None,
             config,
         })
@@ -239,7 +250,7 @@ impl Shipper {
             return Ok(Outcome::NoChange);
         }
         let overlay = tree.overlay_on(&self.base);
-        if self.live.is_none() && overlay == Overlay::default() {
+        if self.live.is_none() && !self.preview && overlay == Overlay::default() {
             self.last = Some(tree);
             return Ok(Outcome::NoChange);
         }
@@ -279,10 +290,13 @@ impl Shipper {
         self.stored
             .extend(overlay.files.values().map(|file| file.hash));
         self.last = Some(tree);
-        self.live.clone_from(&changed.live);
+        if !self.preview {
+            self.live.clone_from(&changed.live);
+        }
         self.seen.extend(changed.live.clone());
         Ok(Outcome::Live(Shipped {
             version: changed.live.unwrap_or_default(),
+            preview: self.preview,
             files,
             bytes,
             took: started.elapsed(),
@@ -301,6 +315,7 @@ impl Shipper {
             protocol: PROTOCOL,
             base: self.base_id,
             parent: self.live.clone(),
+            preview: self.preview,
             overlay: overlay.clone(),
             sources: sources.to_vec(),
             bodies: Vec::new(),

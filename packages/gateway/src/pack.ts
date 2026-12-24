@@ -22,6 +22,8 @@ export interface PushHeader {
   protocol: number;
   base: string;
   parent: string | null;
+  /** Shown only to the developer, see `patchship dev`. */
+  preview?: boolean;
   overlay: Overlay;
   sources: string[];
   bodies: FileInfo[];
@@ -70,10 +72,11 @@ function checkHeader(value: unknown): PushHeader {
       "The patchship command and the site use different versions. Update both, then deploy once.",
     );
   }
-  const { base, parent, overlay, sources, bodies } = value;
+  const { base, parent, preview, overlay, sources, bodies } = value;
   const good =
     typeof base === "string" &&
     (parent === null || typeof parent === "string") &&
+    (preview === undefined || typeof preview === "boolean") &&
     isObject(overlay) &&
     isObject(overlay.files) &&
     Object.keys(overlay.files).every(isSafePath) &&
