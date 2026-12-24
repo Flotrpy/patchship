@@ -28,6 +28,6 @@
     }
   ],
   "files": {
-    "includes": ["**", "!**/*.md"]
+    "includes": ["**", "!**/*.md", "!docs/social/launch.html"]
   }
 }

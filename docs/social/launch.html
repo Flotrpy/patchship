@@ -13,9 +13,9 @@ h1 { margin: 0; font-size: 26px } h3 { margin: 0; font-size: 14px }
 a { color: inherit } .soft, .note { color: var(--soft) } .note { font-size: 14px }
 label { display: block; margin-top: 24px; font-size: 14px }
 input { width: 100%; margin: 6px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--back); color: var(--text); font: inherit; font-size: 14px }
-nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 28px 0 20px; border-bottom: 1px solid var(--line) }
-nav button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--soft); font: inherit; font-size: 14px; cursor: pointer }
-nav button[aria-selected="true"] { border-color: var(--text); color: var(--text) }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 28px 0 20px; border-bottom: 1px solid var(--line) }
+.tabs button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--soft); font: inherit; font-size: 14px; cursor: pointer }
+.tabs button[aria-selected="true"] { border-color: var(--text); color: var(--text) }
 .block { margin: 16px 0; border: 1px solid var(--line); border-radius: 4px; background: var(--block) }
 .block header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
 .block h3 { flex: 1 } .count { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums } .count.over { color: var(--bad); font-weight: 600 }
@@ -31,7 +31,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px } th, td { paddi
 <label for="base">Image base URL</label>
 <input id="base" value="https://raw.githubusercontent.com/Flotrpy/patchship/main/assets" spellcheck="false">
 <p class="note">Images work once the repository is public. Or leave this and drag the images into the editor.</p>
-<nav role="tablist"><button type="button" role="tab" id="tab-dev" aria-controls="dev" data-tab="dev">DEV Community</button><button type="button" role="tab" id="tab-x" aria-controls="x" data-tab="x">X thread</button><button type="button" role="tab" id="tab-bluesky" aria-controls="bluesky" data-tab="bluesky">Bluesky</button><button type="button" role="tab" id="tab-linkedin" aria-controls="linkedin" data-tab="linkedin">LinkedIn</button><button type="button" role="tab" id="tab-hacker-news" aria-controls="hacker-news" data-tab="hacker-news">Hacker News</button><button type="button" role="tab" id="tab-reddit" aria-controls="reddit" data-tab="reddit">Reddit</button><button type="button" role="tab" id="tab-images" aria-controls="images" data-tab="images">Images and alt text</button></nav>
+<div class="tabs" role="tablist"><button type="button" role="tab" id="tab-dev" aria-controls="dev" data-tab="dev">DEV Community</button><button type="button" role="tab" id="tab-x" aria-controls="x" data-tab="x">X thread</button><button type="button" role="tab" id="tab-bluesky" aria-controls="bluesky" data-tab="bluesky">Bluesky</button><button type="button" role="tab" id="tab-linkedin" aria-controls="linkedin" data-tab="linkedin">LinkedIn</button><button type="button" role="tab" id="tab-hacker-news" aria-controls="hacker-news" data-tab="hacker-news">Hacker News</button><button type="button" role="tab" id="tab-reddit" aria-controls="reddit" data-tab="reddit">Reddit</button><button type="button" role="tab" id="tab-images" aria-controls="images" data-tab="images">Images and alt text</button></div>
 <main><div role="tabpanel" id="dev" aria-labelledby="tab-dev" hidden>
     <ol><li>Open <a href="https://dev.to/new">dev.to/new</a>.</li><li>In the basic editor, paste "Everything with front matter". That is all you need.</li>
     <li>Or paste title, tags and body one by one.</li><li>Look at the preview, then change <code>published</code> to <code>true</code>.</li></ol>
