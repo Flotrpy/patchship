@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keeps commit messages free of tool attribution lines.
+# Enable once per clone: git config core.hooksPath .githooks
+if grep -qiE '^[[:space:]]*(co-authored-by|claude-session)[[:space:]]*:|generated with' "$1"; then
+  echo "commit-msg: attribution lines are not allowed in this repository:" >&2
+  grep -niE '^[[:space:]]*(co-authored-by|claude-session)[[:space:]]*:|generated with' "$1" >&2
+  exit 1
+fi
