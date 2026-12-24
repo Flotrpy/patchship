@@ -6,4 +6,5 @@ pub mod graph;
 pub mod hash;
 pub mod imports;
 pub mod index;
+pub mod manifest;
 pub mod path;
