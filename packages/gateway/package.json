@@ -35,6 +35,11 @@
       "patchship-source": "./src/netlify-edge.ts",
       "types": "./dist/netlify-edge.d.ts",
       "default": "./dist/netlify-edge.js"
+    },
+    "./cloudflare": {
+      "patchship-source": "./src/cloudflare.ts",
+      "types": "./dist/cloudflare.d.ts",
+      "default": "./dist/cloudflare.js"
     }
   },
   "scripts": {
@@ -44,5 +49,8 @@
   "dependencies": {
     "@patchship/store": "workspace:^",
     "@vercel/functions": "^4.0.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1"
   }
 }
