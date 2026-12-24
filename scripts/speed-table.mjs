@@ -49,7 +49,7 @@ const pages = ["vite", "next"].flatMap((name) => {
 if (pages.length > 0) {
   out.push(
     "",
-    "What it costs visitors, on a first visit with an empty cache (median):",
+    "What it costs visitors (median; paint and JavaScript on a first visit with an empty cache):",
     "",
     "| | First byte, with / without | Largest paint, with / without | JavaScript, with / without |",
     "| --- | --- | --- | --- |",
@@ -58,7 +58,7 @@ if (pages.length > 0) {
   for (const { name, results } of pages) {
     const { with: on, without: off } = results;
     out.push(
-      `| ${name} | ${Math.round(on.ttfb.median)} / ${Math.round(off.ttfb.median)} ms | ${Math.round(on.lcp.median)} / ${Math.round(off.lcp.median)} ms | ${kb(on.js.median)} / ${kb(off.js.median)} |`,
+      `| ${name} | ${Math.round(on.firstByte.median)} / ${Math.round(off.firstByte.median)} ms | ${Math.round(on.lcp.median)} / ${Math.round(off.lcp.median)} ms | ${kb(on.js.median)} / ${kb(off.js.median)} |`,
     );
   }
 }

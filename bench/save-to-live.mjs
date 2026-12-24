@@ -6,7 +6,7 @@
 // kind: vite, next, rust or go. Uses the release build of the command and the
 // upload key from the system keychain or PATCHSHIP_KEY.
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { repo, save, summary } from "./lib.mjs";
@@ -34,8 +34,19 @@ const { file, from, quote } = kinds[kind];
 const path = join(folder, file);
 const original = readFileSync(path, "utf8");
 let cookie = "";
-const get = async (address) =>
-  (await fetch(url + address, { headers: cookie ? { cookie } : {} })).text();
+/** A dropped connection is tried again. The lost time still counts. */
+async function get(address) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await (await fetch(url + address, { headers: cookie ? { cookie } : {} })).text();
+    } catch (error) {
+      if (tries === 20) throw error;
+      dropped += 1;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+}
+let dropped = 0;
 
 /** Whether a visitor who reloads now gets the change. */
 async function shows(label) {
@@ -54,10 +65,12 @@ async function until(label, started, everyMs) {
   return performance.now() - started;
 }
 
-const deploys = [];
+// Deploys are slow, so finished ones are kept if a later step stops.
+const partial = join(repo, "bench/results", `.deploys-${kind}.json`);
+const deploys = existsSync(partial) ? JSON.parse(readFileSync(partial, "utf8")) : [];
 const saves = { visible: [], reported: [] };
 try {
-  for (let n = 1; n <= DEPLOYS; n++) {
+  for (let n = deploys.length + 1; n <= DEPLOYS; n++) {
     const label = `Deploy ${n} ${Date.now()}`;
     edit(label);
     const started = performance.now();
@@ -69,6 +82,7 @@ try {
     });
     if (status !== 0) throw new Error("vercel deploy failed");
     deploys.push(await until(label, started, 250));
+    writeFileSync(partial, JSON.stringify(deploys));
     console.log(`${kind} deploy ${n}: ${Math.round(deploys.at(-1))} ms`);
   }
   writeFileSync(path, original);
@@ -104,15 +118,17 @@ try {
       const started = performance.now();
       edit(label);
       const line = await seen(/^live v|^not live|not changed by this save/, at);
-      if (!line.startsWith("live v")) throw new Error(line);
+      if (!line.startsWith("live v")) throw new Error(lines.slice(at).join("\n"));
       const reported = performance.now() - started;
-      const visible = await until(label, started, 0);
+      const visible = await until(label, started, 50);
       if (n === 0) saves.first = Math.round(visible);
       else {
         saves.reported.push(reported);
         saves.visible.push(visible);
       }
-      await new Promise((done) => setTimeout(done, 150));
+      // About as fast as a person can save again, and slow enough that the
+      // host does not take it for an attack.
+      await new Promise((done) => setTimeout(done, 1_500));
     }
   } finally {
     child.kill();
@@ -124,6 +140,7 @@ const report = {
   what: `Milliseconds from writing the file until a reload of ${url} shows the change.`,
   kind,
   file,
+  droppedConnections: dropped,
   saveToLive: { ...summary(saves.visible), firstAfterStart: saves.first, raw: saves.visible },
   saveUntilReported: { ...summary(saves.reported), raw: saves.reported },
   ...(deploys.length > 0 ? { fullDeploy: { ...summary(deploys), raw: deploys } } : {}),
@@ -135,3 +152,4 @@ console.log(
   deploys.length ? { fullDeploy: summary(deploys) } : "",
 );
 save(`save-to-live-${kind}`, report);
+rmSync(partial, { force: true });
