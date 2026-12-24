@@ -47,6 +47,8 @@ pub enum Outcome {
 
 pub struct Shipped {
     pub version: String,
+    /// Only the developer sees it.
+    pub preview: bool,
     pub files: usize,
     pub bytes: usize,
     pub took: Duration,
@@ -294,6 +296,7 @@ impl Shipper {
         self.seen.extend(changed.live.clone());
         Ok(Outcome::Live(Shipped {
             version: changed.live.unwrap_or_default(),
+            preview: self.preview,
             files,
             bytes,
             took: started.elapsed(),

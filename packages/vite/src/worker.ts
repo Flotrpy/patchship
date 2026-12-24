@@ -17,6 +17,8 @@ const root = resolve(process.argv[2] ?? ".");
 const outDir = join(root, ".patchship", "out");
 
 const send = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
+// The command has ended, for example with Ctrl+C.
+process.stdout.on("error", () => process.exit(0));
 // Plugins may print. Only answers belong on stdout.
 console.log = console.info = console.debug = (...parts) => console.error(...parts);
 

@@ -23,7 +23,8 @@ pub fn outcome(outcome: &Outcome, sources: &[RelPath], config: &Config) {
         Outcome::NoChange => println!("no change   the site would look the same, nothing was sent"),
         Outcome::Live(shipped) => {
             println!(
-                "live {:<6} {}, {} sent, {}  {}",
+                "{} {:<6} {}, {} sent, {}  {}",
+                if shipped.preview { "preview" } else { "live" },
                 shipped.version,
                 count(shipped.files, "file"),
                 bytes(shipped.bytes as u64),
