@@ -23,7 +23,8 @@ export function openStore(): Store {
   return folder ? new LocalStore(folder) : new VercelBlobStore();
 }
 
-export const deployment = (): string => process.env.VERCEL_DEPLOYMENT_ID ?? base?.id ?? "unknown";
+export const deployment = (): string =>
+  process.env.VERCEL_DEPLOYMENT_ID ?? base?.build ?? "unknown";
 
 async function loadLive(): Promise<LiveDocument | null> {
   const store = openStore();

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
+import type { Base } from "./base.ts";
 import { readSnapshot } from "./snapshot.ts";
 
 type Rewrites = Awaited<ReturnType<NonNullable<NextConfig["rewrites"]>>>;
@@ -13,8 +15,14 @@ export function withPatchShip(config: NextConfig = {}): NextConfig {
   const root = process.cwd();
   // The server keeps a list of the sources it was built from. Later saves are
   // compared with it. It is never public, because it holds file names.
+  //
+  // Two builds of the same sources must not share an id. Otherwise the second
+  // one finds the live version of the first in the cache of Next.js. Next.js
+  // reads this config in several processes, which all get the same variable.
+  process.env.PATCHSHIP_BUILD ??= randomUUID();
+  const base: Base = { build: process.env.PATCHSHIP_BUILD, ...readSnapshot(root) };
   mkdirSync(join(root, ".patchship"), { recursive: true });
-  writeFileSync(join(root, BASE), JSON.stringify(readSnapshot(root)));
+  writeFileSync(join(root, BASE), JSON.stringify(base));
 
   const loader = fileURLToPath(new URL("./loader.js", import.meta.url));
   const rule = { loader, options: { root } };
