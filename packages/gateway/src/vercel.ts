@@ -21,15 +21,15 @@ import {
   servePage,
 } from "./gateway.ts";
 import { parseKeys } from "./sign.ts";
-import { parseState } from "./state.ts";
+import { parseState, type State } from "./state.ts";
 
 const TAG = "patchship-live";
 /** If the live view takes longer than this, visitors get the deployment. */
 const LIVE_TIMEOUT_MS = 1_000;
 /** How long the copies may live. Each save replaces them long before that. */
 const COPY_SECONDS = 24 * 3600;
-/** At most one uncached store read per instance in this time, see below. */
-const STRONG_READ_EVERY_MS = 10_000;
+/** Waits between looks for a file that is missing, about two seconds in total. */
+const INDEX_RETRY_MS = [0, 150, 350, 600, 900];
 
 const deployment = () => process.env.VERCEL_DEPLOYMENT_ID ?? "local";
 
@@ -80,21 +80,29 @@ async function writeCopies(view: LiveView, files: FileIndex): Promise<void> {
 }
 
 let base: BaseManifest | null = null;
-let lastStrongRead = 0;
 
-async function findIndex(path: string, url: URL, store: Store): Promise<FileIndex> {
-  const copy = await readCopy<IndexCopy>(openCache(), "files").catch(() => null);
-  if (copy?.files[path]) return copy.files;
-  const cached = await getJson<FileIndex>(new URL(`${API_PREFIX}files`, url), 5_000).catch(
-    () => null,
-  );
-  if (cached?.[path]) return cached;
-  // Both copies may be behind. Reading the store settles it, but the limit
-  // keeps strangers from using up the free reads with made-up addresses.
-  if (Date.now() - lastStrongRead < STRONG_READ_EVERY_MS) return {};
-  lastStrongRead = Date.now();
+/**
+ * Finds the index that lists `path`. A visitor who just got a new page may ask
+ * a cache that is still a moment behind, so the caches are asked again before
+ * giving up. Reading the store instead would let strangers use up its free
+ * reads with made-up addresses.
+ */
+async function findIndex(path: string, url: URL): Promise<FileIndex> {
+  for (const wait of INDEX_RETRY_MS) {
+    if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+    const copy = await readCopy<IndexCopy>(openCache(), "files").catch(() => null);
+    if (copy?.files[path]) return copy.files;
+    const cached = await getJson<FileIndex>(new URL(`${API_PREFIX}files`, url), 5_000).catch(
+      () => null,
+    );
+    if (cached?.[path]) return cached;
+  }
+  return {};
+}
+
+async function newestState(store: Store): Promise<State | null> {
   const pointer = await store.readPointer();
-  return pointer ? fileIndex(parseState(pointer.text)) : {};
+  return pointer && parseState(pointer.text);
 }
 
 /** The function behind `/_patchship/*` and behind files the deployment lacks. */
@@ -102,16 +110,21 @@ export async function handleApi(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const store = new VercelBlobStore();
 
+  const keys = parseKeys(process.env.PATCHSHIP_KEY);
   if (url.pathname === `${API_PREFIX}developer`) {
-    return openDeveloperLink(request, parseKeys(process.env.PATCHSHIP_KEY), Date.now());
+    return openDeveloperLink(request, keys, Date.now());
   }
   const asset = assetPath(url.pathname);
-  if (asset)
-    return serveAsset(asset.path, await findIndex(asset.path, url, store), store, asset.hash);
+  if (asset) {
+    const developer = await isDeveloper(request, keys, Date.now());
+    const state = developer ? await newestState(store) : null;
+    const index = state ? fileIndex(state) : await findIndex(asset.path, url);
+    return serveAsset(asset.path, index, store, asset.hash);
+  }
 
   const gateway = new Gateway({
     store,
-    keys: parseKeys(process.env.PATCHSHIP_KEY),
+    keys,
     deployment: deployment(),
     baseManifest: async () => {
       base ??= await getJson<BaseManifest>(new URL(`${API_PREFIX}base.json`, url), 5_000);
@@ -161,8 +174,8 @@ function assetPath(pathname: string): { path: string; hash?: string } | null {
 /** Always up to date, at the cost of one store read. */
 async function newestView(): Promise<LiveView | null> {
   const store = new VercelBlobStore();
-  const pointer = await store.readPointer();
-  return pointer && buildView(parseState(pointer.text), store, deployment());
+  const state = await newestState(store);
+  return state && buildView(state, store, deployment());
 }
 
 async function liveView(url: URL): Promise<LiveView | null> {

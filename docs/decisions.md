@@ -31,11 +31,11 @@ limit a Vercel Hobby site to 10,000 page views a month. Three designs were tried
 on a real Hobby site on 23 Dec 2026, by saving again and again while 0 or 4
 visitors kept loading the page, and watching for 2.5 seconds after each save.
 
-| Design | Old answers after a save | Last old answer |
-| --- | --- | --- |
-| CDN copy, purged by tag | 150 of 1,324 | about 2.5 s |
-| Runtime Cache, overwritten | 146 of 1,677 | about 1.8 s |
-| Blob, read directly | 0 of 1,024 | none |
+| Design                     | Old answers after a save | Last old answer |
+| -------------------------- | ------------------------ | --------------- |
+| CDN copy, purged by tag    | 150 of 1,324             | about 2.5 s     |
+| Runtime Cache, overwritten | 146 of 1,677             | about 1.8 s     |
+| Blob, read directly        | 0 of 1,024               | none            |
 
 Neither cache can promise that a save is visible at once. So:
 
@@ -72,8 +72,9 @@ works, but needs `dlltool` and `as` from a MinGW package on the `PATH`.
 A request with a random query string or an `Authorization` header skips Vercel's
 CDN cache. If such a request reached Blob, a stranger could use up the free reads
 and lock the store for 30 days. The gateway refuses them before it touches the
-store, and a request for an unknown file causes at most one store read every ten
-seconds per server instance.
+store. A request for an unknown file asks the caches a few times over about two
+seconds and then answers 404. Only the signed developer cookie leads to a store
+read.
 
 ## 9. Blob tags must be made strong before a conditional write
 
