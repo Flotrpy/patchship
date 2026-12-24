@@ -1,3 +1,4 @@
+export { serveAsset } from "./assets.ts";
 export { GatewayError } from "./errors.ts";
 export {
   API_PREFIX,
