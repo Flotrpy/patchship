@@ -93,3 +93,39 @@ by itself.
 
 On Vercel, `/_patchship/:path*` adds `?path=...` to the address the function
 sees. `/_patchship/(.*)` leaves it unchanged.
+
+## 12. Next.js: the gate, and what it proved
+
+Route B (App Router with server rendering) passed on 24 Dec 2026 with Next.js
+16.5.3, Turbopack, React 19.3.1 and Microsoft Edge on Windows 11. The test is
+`packages/next/test/gate.mjs`. It uses a production build and a real browser, and
+any console, page or hydration error fails it. A deliberate mismatch at the end
+proves that such an error would be seen.
+
+It covers props, server-rendered children, state, new React hooks, context
+shared between new and unchanged components, `next/link`, `next/image`, CSS
+Modules, Tailwind, a slow script, a missing script and a broken script.
+
+How it works:
+
+- A loader prepares each module of the project at build time. Components
+  exported from a `"use client"` module go through a small boundary.
+- A save compiles the changed modules and everything that imports them, up to
+  the next boundary. They use the React, contexts and packages of the page.
+- The root layout decides the version once per page, so the server and the
+  browser render the same one. If the code is not there yet, the boundary waits
+  and React keeps the server's HTML on the screen.
+- Pages stay static. A push renews them through a cache tag.
+
+Not proved yet: the same test on a real Vercel site, webpack builds, and apps
+that use Cache Components.
+
+A change needs a normal deploy when it reaches a server component, a server
+action, a route handler, or when new code uses a package export that the same
+component did not use before.
+
+## 13. A missing patch must never stop a page from working
+
+The first version waited for a script tag that the server had written. When that
+script had already failed, the page waited forever and never became interactive.
+The boundary now adds the script itself and stops waiting after ten seconds.
