@@ -1,0 +1,13 @@
+[package]
+name = "patchship-handler"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Save-to-live for the React and Next.js site you already have. No full redeploy. Write API handlers in Rust."
+repository = "https://github.com/Flotrpy/patchship"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]
