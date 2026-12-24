@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use patchship_core::change::Framework;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub struct Worker {
     child: Child,
@@ -29,6 +31,8 @@ struct Ready {
 struct Answer {
     id: u64,
     ok: bool,
+    #[serde(default)]
+    reasons: Vec<String>,
     out_dir: Option<PathBuf>,
     public_dir: Option<PathBuf>,
     message: Option<String>,
@@ -38,9 +42,10 @@ struct Answer {
     frame: Option<String>,
 }
 
-pub struct Built {
-    pub out_dir: PathBuf,
-    pub public_dir: Option<PathBuf>,
+pub enum Built {
+    /// Folders that together hold the finished build.
+    Files(Vec<PathBuf>),
+    NeedsDeploy(Vec<String>),
 }
 
 /// What broke in the user's code, and where.
@@ -71,16 +76,27 @@ impl BuildFailed {
 }
 
 /// The package may be installed in the project or in a workspace above it.
-fn find_worker(root: &Path) -> Result<PathBuf> {
+fn find_worker(root: &Path, framework: Framework) -> Result<PathBuf> {
+    let package = match framework {
+        Framework::Next => "@patchship/next",
+        Framework::Vite | Framework::Static => "@patchship/vite",
+    };
     root.ancestors()
-        .map(|folder| folder.join("node_modules/@patchship/vite/dist/worker.js"))
+        .map(|folder| {
+            folder
+                .join("node_modules")
+                .join(package)
+                .join("dist/worker.js")
+        })
         .find(|path| path.is_file())
-        .context("@patchship/vite is not installed. Run your package manager's install command.")
+        .with_context(|| {
+            format!("{package} is not installed. Run your package manager's install command.")
+        })
 }
 
 impl Worker {
-    pub fn start(root: &Path) -> Result<Self> {
-        let script = find_worker(root)?;
+    pub fn start(root: &Path, framework: Framework) -> Result<Self> {
+        let script = find_worker(root, framework)?;
         let mut child = Command::new("node")
             .arg(script)
             .arg(root)
@@ -115,22 +131,33 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn build(&mut self) -> Result<Built> {
+    /// Builds the project. `base` tells the worker what the live deployment was
+    /// built from. It is only needed once, and again after a new deployment.
+    pub fn build(&mut self, base: Option<&Value>) -> Result<Built> {
         self.next_id += 1;
+        let mut request = json!({ "id": self.next_id });
+        if let Some(base) = base {
+            request["base"] = base.clone();
+        }
         let input = self
             .input
             .as_mut()
             .context("The build worker has stopped.")?;
-        writeln!(input, "{{\"id\":{}}}", self.next_id).context("The build worker has stopped.")?;
+        writeln!(input, "{request}").context("The build worker has stopped.")?;
         let answer: Answer = self.read()?;
         if answer.id != self.next_id {
             bail!("The build worker answered out of order. Restart patchship.");
         }
+        if !answer.reasons.is_empty() {
+            return Ok(Built::NeedsDeploy(answer.reasons));
+        }
         match answer.out_dir {
-            Some(out_dir) if answer.ok => Ok(Built {
-                out_dir,
-                public_dir: answer.public_dir,
-            }),
+            Some(out_dir) if answer.ok => Ok(Built::Files(
+                [Some(out_dir), answer.public_dir]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            )),
             _ => Err(BuildFailed {
                 message: answer.message.unwrap_or_else(|| "The build failed.".into()),
                 file: answer.file,

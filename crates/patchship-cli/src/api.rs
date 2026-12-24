@@ -24,6 +24,9 @@ pub struct Base {
     pub files: BTreeMap<RelPath, FileInfo>,
     #[serde(default)]
     pub env: Vec<String>,
+    /// For Next.js: the sources of the deployment, passed on to the worker.
+    #[serde(default)]
+    pub next: Option<serde_json::Value>,
 }
 
 impl Base {
