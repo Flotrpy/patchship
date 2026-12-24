@@ -99,8 +99,9 @@ export class TestSite {
   base: Files;
   deployment = "dpl_1";
   now: number | undefined;
-  purges = 0;
-  purgeFails = false;
+  /** What the host's own cache would hold. */
+  shown: LiveView | null = null;
+  showFails = false;
 
   constructor(base: Files, store: Store = new MemoryStore()) {
     this.base = base;
@@ -113,9 +114,9 @@ export class TestSite {
       keys: parseKeys(KEY),
       deployment: this.deployment,
       baseManifest: async () => manifest(this.base),
-      onLive: async () => {
-        this.purges += 1;
-        if (this.purgeFails) throw new Error("purge failed");
+      onLive: async (view) => {
+        if (this.showFails) throw new Error("cache failed");
+        this.shown = view;
       },
       cacheUntilLive: (headers) => headers.set("x-test-cached", "yes"),
       background: () => {},

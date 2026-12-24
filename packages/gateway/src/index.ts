@@ -1,4 +1,5 @@
 export { serveAsset } from "./assets.ts";
+export { developerLinkToken, isDeveloper, openDeveloperLink } from "./developer.ts";
 export { GatewayError } from "./errors.ts";
 export {
   API_PREFIX,

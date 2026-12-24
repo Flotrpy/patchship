@@ -18,9 +18,12 @@ import {
 export const API_PREFIX = "/_patchship/";
 export const VERSION_HEADER = "x-patchship-version";
 
-/** Pages up to this size travel inside the live view, which saves a request. */
-const INLINE_PAGE_BYTES = 64 * 1024;
-const INLINE_TOTAL_BYTES = 256 * 1024;
+/**
+ * Small pages travel inside the live view, which saves a request. The view is
+ * read on every visit and hosts count reads in blocks of 8 KB, so it should
+ * stay below that.
+ */
+const INLINE_TOTAL_BYTES = 6 * 1024;
 const MAX_BODY_BYTES = 4_400_000;
 
 /** What a normal deploy contains. Written by the build plugin. */
@@ -31,6 +34,8 @@ export interface BaseManifest {
 
 /** The small public document that page requests are answered from. */
 export interface LiveView {
+  /** Grows with every change, so an older view can be recognized. */
+  revision: number;
   deployment: string;
   version: string | null;
   files: Record<string, FileInfo & { text?: string }>;
@@ -46,8 +51,10 @@ export interface GatewayOptions {
   /** The host's id of the running deployment. */
   deployment: string;
   baseManifest(): Promise<BaseManifest | null>;
-  /** Clears the host's cached copy of the live view. */
-  onLive(): Promise<void>;
+  /** Makes the host show the new version. Must not return before it does. */
+  onLive(view: LiveView, files: FileIndex): Promise<void>;
+  /** Called with a view that was just read from the store. */
+  onRead?(view: LiveView, files: FileIndex): void;
   /** Adds the headers that make a host cache a response until `onLive`. */
   cacheUntilLive(headers: Headers): void;
   /** Lets work finish after the response was sent. */
@@ -113,40 +120,17 @@ export class Gateway {
 
   async #cached(isView: boolean): Promise<Response> {
     const { state } = await this.#load();
-    const body = isView ? await this.#view(state) : fileIndex(state);
+    const [view, files] = [await this.#view(state), fileIndex(state)];
+    this.#options.onRead?.(view, files);
+    const body = isView ? view : files;
     const response = Response.json(body, { headers: { "cache-control": "no-cache" } });
     response.headers.delete("cache-control");
     this.#options.cacheUntilLive(response.headers);
     return response;
   }
 
-  async #view(state: State): Promise<LiveView> {
-    const { deployment, store } = this.#options;
-    const version = activeVersion(state, deployment);
-    if (!version) return { deployment, version: null, files: {}, removed: [] };
-    const view: LiveView = {
-      deployment,
-      version: version.id,
-      files: { ...version.files },
-      removed: version.removed,
-    };
-    let left = INLINE_TOTAL_BYTES;
-    const packs = new Map<string, Promise<Uint8Array | null>>();
-    for (const [path, file] of Object.entries(version.files)) {
-      if (!path.endsWith(".html") || file.size > Math.min(INLINE_PAGE_BYTES, left)) continue;
-      const place = state.bodies[file.hash];
-      if (!place) continue;
-      const [name, offset, size] = place;
-      if (!packs.has(name)) packs.set(name, store.readPack(name));
-      const pack = await packs.get(name);
-      if (!pack) throw new Error(`Pack ${name} is missing.`);
-      view.files[path] = {
-        ...file,
-        text: new TextDecoder().decode(pack.subarray(offset, offset + size)),
-      };
-      left -= file.size;
-    }
-    return view;
+  #view(state: State, uploaded?: [name: string, pack: Uint8Array]): Promise<LiveView> {
+    return buildView(state, this.#options.store, this.#options.deployment, uploaded);
   }
 
   async #signed(request: Request) {
@@ -191,7 +175,7 @@ export class Gateway {
     if (unusedPacks.length > 0) {
       this.#options.background(store.deletePacks(unusedPacks).catch(() => {}));
     }
-    return this.#changed(next);
+    return this.#changed(next, [packName, signed.body]);
   }
 
   async #undo(request: Request): Promise<Response> {
@@ -203,14 +187,14 @@ export class Gateway {
     return this.#changed(next);
   }
 
-  async #changed(state: State): Promise<Response> {
+  async #changed(state: State, uploaded?: [string, Uint8Array]): Promise<Response> {
     let fresh = true;
     try {
-      await this.#options.onLive();
+      await this.#options.onLive(await this.#view(state, uploaded), fileIndex(state));
     } catch (error) {
       // The version is stored, but some visitors may see the old one for a
       // while. The CLI must say so instead of reporting success.
-      console.error("patchship: could not clear the cache:", error);
+      console.error("patchship: could not show the new version yet:", error);
       fresh = false;
     }
     const live = activeVersion(state, this.#options.deployment)?.id ?? null;
@@ -238,7 +222,42 @@ export class Gateway {
 const tooLarge = () =>
   new GatewayError(413, "too-large", "The change is larger than 4 MB. Use a normal deploy.");
 
-function fileIndex(state: State): FileIndex {
+/** `uploaded` is a pack that is still in memory and does not have to be read. */
+export async function buildView(
+  state: State,
+  store: Store,
+  deployment: string,
+  uploaded?: [name: string, pack: Uint8Array],
+): Promise<LiveView> {
+  const { revision } = state;
+  const version = activeVersion(state, deployment);
+  if (!version) return { revision, deployment, version: null, files: {}, removed: [] };
+  const view: LiveView = {
+    revision,
+    deployment,
+    version: version.id,
+    files: { ...version.files },
+    removed: version.removed,
+  };
+  let left = INLINE_TOTAL_BYTES;
+  const packs = new Map<string, Promise<Uint8Array | null>>();
+  if (uploaded) packs.set(uploaded[0], Promise.resolve(uploaded[1]));
+  for (const [path, file] of Object.entries(version.files)) {
+    const place = state.bodies[file.hash];
+    if (!path.endsWith(".html") || file.size > left || !place) continue;
+    const [name, offset, size] = place;
+    if (!packs.has(name)) packs.set(name, store.readPack(name));
+    const pack = await packs.get(name);
+    if (!pack) throw new Error(`Pack ${name} is missing.`);
+    const text = new TextDecoder().decode(pack.subarray(offset, offset + size));
+    view.files[path] = { ...file, text };
+    left -= file.size;
+  }
+  return view;
+}
+
+/** Lists every kept file, newest version first. */
+export function fileIndex(state: State): FileIndex {
   const index: FileIndex = {};
   for (const version of state.versions) {
     for (const path of Object.keys(version.files)) {

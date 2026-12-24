@@ -63,7 +63,7 @@ test("a save goes live without a deploy", async () => {
     ["v1", true, 1, 2],
   );
   assert.equal(await visitText(site), moved(1)["index.html"]);
-  assert.equal(site.purges, 1);
+  assert.deepEqual(site.shown, await site.view(), "the pushed copy equals a fresh read");
 });
 
 test("every address of a single-page app shows the same version", async () => {
@@ -80,6 +80,7 @@ test("undo goes back one version at a time, down to the deployment", async () =>
   await site.push(moved(2), { parent: "v1" });
   assert.equal((await site.undo("v2")).body.live, "v1");
   assert.equal(await visitText(site), moved(1)["index.html"]);
+  assert.deepEqual(site.shown, await site.view());
   assert.equal((await site.undo("v1")).body.live, null);
   assert.equal(await visitText(site), null);
   const empty = await site.undo("v1");
@@ -279,9 +280,9 @@ test("if storing the files fails, the live version does not move", async () => {
   assert.equal(await store.readPointer(), null);
 });
 
-test("a failed cache purge is reported, not hidden", async () => {
+test("a failed cache update is reported, not hidden", async () => {
   const site = new TestSite(BASE);
-  site.purgeFails = true;
+  site.showFails = true;
   const { status, body } = await site.push(moved(1));
   assert.deepEqual([status, body.live, body.fresh], [200, "v1", false]);
 });
@@ -311,9 +312,10 @@ test("a page that was removed is gone, and clean addresses find their file", asy
   assert.equal(await visitText(site, "/blog", false), "new blog");
 });
 
-test("large pages are passed on by file instead of inline", async () => {
+test("the live view stays small, so large pages are passed on by file", async () => {
   const site = new TestSite(BASE);
-  await site.push({ ...BASE, "index.html": page("index-1.js", "x".repeat(70_000)) });
+  await site.push({ ...BASE, "index.html": page("index-1.js", "x".repeat(7_000)) });
+  assert.ok(JSON.stringify(await site.view()).length < 1_000);
   const result = await visit(site);
   assert.ok(result && "file" in result);
   assert.equal(result.path, "index.html");

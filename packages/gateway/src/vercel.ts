@@ -1,14 +1,35 @@
+import type { Store } from "@patchship/store";
 import { VercelBlobStore } from "@patchship/store/vercel";
-import { dangerouslyDeleteByTag, next, rewrite, waitUntil } from "@vercel/functions";
+import {
+  dangerouslyDeleteByTag,
+  getCache,
+  next,
+  type RuntimeCache,
+  rewrite,
+  waitUntil,
+} from "@vercel/functions";
 import { serveAsset } from "./assets.ts";
-import { API_PREFIX, type BaseManifest, type FileIndex, Gateway, type LiveView, servePage } from "./gateway.ts";
+import { isDeveloper, openDeveloperLink } from "./developer.ts";
+import {
+  API_PREFIX,
+  type BaseManifest,
+  buildView,
+  type FileIndex,
+  fileIndex,
+  Gateway,
+  type LiveView,
+  servePage,
+} from "./gateway.ts";
 import { parseKeys } from "./sign.ts";
+import { parseState } from "./state.ts";
 
 const TAG = "patchship-live";
 /** If the live view takes longer than this, visitors get the deployment. */
 const LIVE_TIMEOUT_MS = 1_000;
-/** The tag purge keeps the view fresh. This only limits a purge that failed. */
-const VIEW_SECONDS = 3600;
+/** How long the copies may live. Each save replaces them long before that. */
+const COPY_SECONDS = 24 * 3600;
+/** At most one uncached store read per instance in this time, see below. */
+const STRONG_READ_EVERY_MS = 10_000;
 
 const deployment = () => process.env.VERCEL_DEPLOYMENT_ID ?? "local";
 
@@ -17,18 +38,76 @@ async function getJson<T>(url: URL, timeoutMs: number): Promise<T | null> {
   return response.ok ? ((await response.json()) as T) : null;
 }
 
+/**
+ * The live view is read from three places, fastest first:
+ *
+ * 1. Runtime Cache, which each save overwrites.
+ * 2. The CDN's copy of `/_patchship/live`, used when 1 is empty.
+ * 3. The Blob store, which the function behind 2 reads.
+ *
+ * Measured on 23 Dec 2026, 1 and 2 can both return the old view for up to
+ * about two seconds after a save. Only 3 is always up to date, but Vercel Hobby
+ * includes just 10,000 of these reads a month. So the developer's own browser,
+ * which carries a signed cookie, reads 3, and visitors read 1.
+ */
+interface Copy {
+  view: LiveView;
+}
+interface IndexCopy {
+  revision: number;
+  files: FileIndex;
+}
+
+// On Hobby, all projects of an account share one Runtime Cache. By default,
+// keys are shortened to a 32-bit hash, which could mix up two projects.
+const openCache = () => getCache({ keyHashFunction: (key) => key });
+const copyKey = (what: "live" | "files") =>
+  `patchship-${process.env.VERCEL_PROJECT_ID ?? "local"}-${what}`;
+
+const readCopy = async <T>(cache: RuntimeCache, what: "live" | "files") =>
+  (await cache.get(copyKey(what))) as T | null | undefined;
+
+async function writeCopies(view: LiveView, files: FileIndex): Promise<void> {
+  const cache = openCache();
+  const options = { ttl: COPY_SECONDS };
+  // The index goes first. A page must never name a script the index lacks.
+  await cache.set(
+    copyKey("files"),
+    { revision: view.revision, files } satisfies IndexCopy,
+    options,
+  );
+  await cache.set(copyKey("live"), { view } satisfies Copy, options);
+}
+
 let base: BaseManifest | null = null;
+let lastStrongRead = 0;
+
+async function findIndex(path: string, url: URL, store: Store): Promise<FileIndex> {
+  const copy = await readCopy<IndexCopy>(openCache(), "files").catch(() => null);
+  if (copy?.files[path]) return copy.files;
+  const cached = await getJson<FileIndex>(new URL(`${API_PREFIX}files`, url), 5_000).catch(
+    () => null,
+  );
+  if (cached?.[path]) return cached;
+  // Both copies may be behind. Reading the store settles it, but the limit
+  // keeps strangers from using up the free reads with made-up addresses.
+  if (Date.now() - lastStrongRead < STRONG_READ_EVERY_MS) return {};
+  lastStrongRead = Date.now();
+  const pointer = await store.readPointer();
+  return pointer ? fileIndex(parseState(pointer.text)) : {};
+}
 
 /** The function behind `/_patchship/*` and behind files the deployment lacks. */
 export async function handleApi(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const store = new VercelBlobStore();
 
-  const asset = assetPath(url.pathname);
-  if (asset) {
-    const index = await getJson<FileIndex>(new URL(`${API_PREFIX}files`, url), 5_000);
-    return serveAsset(asset.path, index ?? {}, store, asset.hash);
+  if (url.pathname === `${API_PREFIX}developer`) {
+    return openDeveloperLink(request, parseKeys(process.env.PATCHSHIP_KEY), Date.now());
   }
+  const asset = assetPath(url.pathname);
+  if (asset)
+    return serveAsset(asset.path, await findIndex(asset.path, url, store), store, asset.hash);
 
   const gateway = new Gateway({
     store,
@@ -38,19 +117,28 @@ export async function handleApi(request: Request): Promise<Response> {
       base ??= await getJson<BaseManifest>(new URL(`${API_PREFIX}base.json`, url), 5_000);
       return base;
     },
-    onLive: async () => {
-      await dangerouslyDeleteByTag(TAG);
-      // A visitor who asked just before the change can put the old view back
-      // into the cache, so it is cleared once more a little later.
+    onLive: async (view, files) => {
+      await Promise.all([writeCopies(view, files), dangerouslyDeleteByTag(TAG)]);
+      // Someone who read the store just before the change can still write the
+      // old view back, so the copies are settled once more a little later.
       const again = async () => {
         await new Promise((done) => setTimeout(done, 1_500));
+        const now = await readCopy<Copy>(openCache(), "live");
+        if (!now || now.view.revision < view.revision) await writeCopies(view, files);
         await dangerouslyDeleteByTag(TAG);
       };
       waitUntil(again().catch(() => {}));
     },
+    onRead: (view, files) => {
+      const fill = async () => {
+        const now = await readCopy<Copy>(openCache(), "live");
+        if (!now || now.view.revision < view.revision) await writeCopies(view, files);
+      };
+      waitUntil(fill().catch(() => {}));
+    },
     cacheUntilLive: (headers) => {
       headers.set("cache-control", "public, max-age=0, must-revalidate");
-      headers.set("vercel-cdn-cache-control", `public, max-age=${VIEW_SECONDS}`);
+      headers.set("vercel-cdn-cache-control", `public, max-age=${COPY_SECONDS}`);
       headers.set("vercel-cache-tag", TAG);
     },
     background: waitUntil,
@@ -70,6 +158,20 @@ function assetPath(pathname: string): { path: string; hash?: string } | null {
   return path.startsWith(API_PREFIX) || path.startsWith("/api/") ? null : { path: path.slice(1) };
 }
 
+/** Always up to date, at the cost of one store read. */
+async function newestView(): Promise<LiveView | null> {
+  const store = new VercelBlobStore();
+  const pointer = await store.readPointer();
+  return pointer && buildView(parseState(pointer.text), store, deployment());
+}
+
+async function liveView(url: URL): Promise<LiveView | null> {
+  const timeout = new Promise<null>((done) => setTimeout(done, LIVE_TIMEOUT_MS / 2, null));
+  const copy = readCopy<Copy>(openCache(), "live").catch(() => null);
+  const found = await Promise.race([copy, timeout]);
+  return found?.view ?? getJson<LiveView>(new URL(`${API_PREFIX}live`, url), LIVE_TIMEOUT_MS);
+}
+
 export interface PageOptions {
   /** Every address is answered by `index.html`, as in most Vite apps. */
   singlePage: boolean;
@@ -80,7 +182,9 @@ export async function handlePage(request: Request, options: PageOptions): Promis
   if (request.method !== "GET" && request.method !== "HEAD") return next();
   try {
     const url = new URL(request.url);
-    const view = await getJson<LiveView>(new URL(`${API_PREFIX}live`, url), LIVE_TIMEOUT_MS);
+    const keys = parseKeys(process.env.PATCHSHIP_KEY);
+    const developer = await isDeveloper(request, keys, Date.now());
+    const view = await (developer ? newestView() : liveView(url));
     if (!view) return next();
     const result = servePage(view, request, { deployment: deployment(), ...options });
     if (!result) return next();
