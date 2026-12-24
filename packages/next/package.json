@@ -1,0 +1,62 @@
+{
+  "name": "@patchship/next",
+  "version": "0.1.0",
+  "description": "Save-to-live for the React and Next.js site you already have. No full redeploy. Next.js plugin.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Flotrpy/patchship.git",
+    "directory": "packages/next"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./loader": {
+      "types": "./dist/loader.d.ts",
+      "default": "./dist/loader.js"
+    },
+    "./compile": {
+      "types": "./dist/compile.d.ts",
+      "default": "./dist/compile.js"
+    },
+    "./boundary": {
+      "types": "./dist/boundary.d.ts",
+      "react-server": "./dist/boundary.server.js",
+      "default": "./dist/boundary.js"
+    },
+    "./root": {
+      "types": "./dist/root.d.ts",
+      "default": "./dist/root.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "peerDependencies": {
+    "next": ">=16",
+    "react": ">=19"
+  },
+  "dependencies": {
+    "lightningcss": "^1.33.0",
+    "magic-string": "^1.5.3",
+    "oxc-parser": "^0.164.0",
+    "oxc-transform": "^0.164.0",
+    "postcss": "^8.5.35"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "next": ">=16",
+    "react": ">=19",
+    "react-dom": "^19.3.1"
+  }
+}
