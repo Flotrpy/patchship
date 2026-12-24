@@ -20,7 +20,7 @@ impl Host {
         match self {
             Self::Vercel => "vercel deploy --prod",
             Self::Netlify => "netlify deploy --prod",
-            Self::Cloudflare => "npx wrangler deploy",
+            Self::Cloudflare => "npx vite build; npx wrangler deploy",
         }
     }
 }

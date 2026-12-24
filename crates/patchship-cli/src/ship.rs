@@ -14,7 +14,7 @@ use patchship_core::path::RelPath;
 
 use crate::api::{Api, Refused, Usage};
 use crate::config::Config;
-use crate::handlers::Handlers;
+use crate::handlers::{Handlers, check_host};
 use crate::worker::{Built, Worker};
 
 pub struct Shipper {
@@ -156,6 +156,7 @@ impl Shipper {
         index: &Index,
         preview: bool,
     ) -> Result<Self> {
+        check_host(index, config.host())?;
         let status = api.status()?;
         let Some(base) = status.base else {
             bail!(

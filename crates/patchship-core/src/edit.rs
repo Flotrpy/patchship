@@ -276,6 +276,87 @@ pub fn remove_vercel_rewrites(source: &str) -> Option<String> {
     (!only_schema).then(|| format!("{:#}\n", Value::Object(config)))
 }
 
+pub const WORKER_FILE: &str = "./patchship-worker.ts";
+const STORE_CLASS: &str = "PatchShipStore";
+
+/// Turns a Worker that only has files into one that PatchShip can update.
+pub fn add_worker(file: &str, source: &str, single_page: bool) -> Result<String, ByHand> {
+    let how = "PatchShip needs a wrangler.jsonc or wrangler.json without comments, with `name` and \
+               `assets.directory`, and without a `main` of your own. For a Worker with its own code, \
+               see docs/connect-cloudflare.md.";
+    let mut config: Map<String, Value> =
+        serde_json::from_str(source).map_err(|_| by_hand(file, how))?;
+    if config.get("main").is_some_and(|main| main == WORKER_FILE) {
+        return Ok(source.to_owned());
+    }
+    let has_files = config
+        .get("assets")
+        .is_some_and(|assets| assets["directory"].is_string());
+    let others = [
+        "main",
+        "durable_objects",
+        "migrations",
+        "version_metadata",
+        "pages_build_output_dir",
+    ];
+    if !has_files
+        || !config.contains_key("name")
+        || others.iter().any(|key| config.contains_key(*key))
+    {
+        return Err(by_hand(file, how));
+    }
+    config.insert("main".into(), json!(WORKER_FILE));
+    config.insert(
+        "durable_objects".into(),
+        json!({ "bindings": [{ "name": "PATCHSHIP_STORE", "class_name": STORE_CLASS }] }),
+    );
+    config.insert(
+        "migrations".into(),
+        json!([{ "tag": "patchship-1", "new_sqlite_classes": [STORE_CLASS] }]),
+    );
+    config.insert(
+        "version_metadata".into(),
+        json!({ "binding": "PATCHSHIP_VERSION" }),
+    );
+    if let Some(assets) = config.get_mut("assets").and_then(Value::as_object_mut) {
+        assets.insert("binding".into(), json!("ASSETS"));
+        // Cloudflare would answer a request for a new script with the page.
+        assets.remove("not_found_handling");
+        // Whatever Cloudflare does not have goes to the Worker anyway.
+        let first = if single_page {
+            json!(["/", "/_patchship/*"])
+        } else {
+            json!(["/*"])
+        };
+        assets.insert("run_worker_first".into(), first);
+    }
+    Ok(format!("{:#}\n", Value::Object(config)))
+}
+
+/// Takes the Worker out again, for a file that was edited since.
+pub fn remove_worker(source: &str, single_page: bool) -> String {
+    let Ok(mut config) = serde_json::from_str::<Map<String, Value>>(source) else {
+        return source.to_owned();
+    };
+    if config.get("main").is_none_or(|main| main != WORKER_FILE) {
+        return source.to_owned();
+    }
+    for key in ["main", "durable_objects", "migrations", "version_metadata"] {
+        config.shift_remove(key);
+    }
+    if let Some(assets) = config.get_mut("assets").and_then(Value::as_object_mut) {
+        assets.shift_remove("binding");
+        assets.shift_remove("run_worker_first");
+        if single_page {
+            assets.insert(
+                "not_found_handling".into(),
+                json!("single-page-application"),
+            );
+        }
+    }
+    format!("{:#}\n", Value::Object(config))
+}
+
 /// Adds one line to `.gitignore`.
 pub fn add_ignore(source: &str, line: &str) -> String {
     if source.lines().any(|known| known.trim() == line) {
@@ -445,6 +526,28 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         assert_eq!(remove_vercel_rewrites(foreign).as_deref(), Some(foreign));
         assert!(add_vercel_rewrites(Some("{ \"routes\": [] }")).is_err());
         assert!(add_vercel_rewrites(Some("// comment\n{}")).is_err());
+    }
+
+    #[test]
+    fn a_worker_with_files_gets_the_patchship_worker_and_loses_it_again() {
+        let original = "{\n  \"name\": \"shop\",\n  \"compatibility_date\": \"2026-12-01\",\n  \"assets\": {\n    \"directory\": \"./dist\",\n    \"not_found_handling\": \"single-page-application\"\n  }\n}\n";
+        let edited = add_worker("wrangler.jsonc", original, true).unwrap();
+        let json: Value = serde_json::from_str(&edited).unwrap();
+        assert_eq!(
+            json["assets"]["run_worker_first"],
+            json!(["/", "/_patchship/*"])
+        );
+        assert!(json["assets"]["not_found_handling"].is_null());
+        assert_eq!(add_worker("wrangler.jsonc", &edited, true).unwrap(), edited);
+        assert_eq!(remove_worker(&edited, true), original);
+        assert_eq!(remove_worker(original, true), original);
+        for bad in [
+            "{}",
+            "// note\n{}",
+            &original.replace("\"name\"", "\"main\": \"./own.ts\", \"name\""),
+        ] {
+            assert!(add_worker("wrangler.jsonc", bad, true).is_err(), "{bad}");
+        }
     }
 
     #[test]

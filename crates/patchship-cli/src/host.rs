@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
+use crate::cloudflare::Cloudflare;
 use crate::config::HostName;
 use crate::netlify::Netlify;
 use crate::vercel::Vercel;
@@ -37,6 +38,6 @@ pub fn open(host: HostName, root: &Path) -> Result<Box<dyn HostTool>> {
     match host {
         HostName::Vercel => Ok(Box::new(Vercel::find(root)?)),
         HostName::Netlify => Ok(Box::new(Netlify::find(root)?)),
-        HostName::Cloudflare => bail!("PatchShip does not support Cloudflare yet."),
+        HostName::Cloudflare => Ok(Box::new(Cloudflare::find(root)?)),
     }
 }

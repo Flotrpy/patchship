@@ -57,11 +57,12 @@ pub fn connect(root: &Path, yes: bool) -> Result<()> {
             bail!("Which host is it? Link the folder first, for example with `vercel link`.")
         }
         None => {
-            let answer = prompt("Which host is this site on, vercel or netlify?")?;
+            let answer = prompt("Which host is this site on: vercel, netlify or cloudflare?")?;
             match answer.to_lowercase().as_str() {
                 "vercel" => HostName::Vercel,
                 "netlify" => HostName::Netlify,
-                _ => bail!("PatchShip supports Vercel and Netlify so far."),
+                "cloudflare" => HostName::Cloudflare,
+                _ => bail!("PatchShip supports Vercel, Netlify and Cloudflare."),
             }
         }
     };

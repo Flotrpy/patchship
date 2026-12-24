@@ -52,6 +52,16 @@ export const config = {
 export default handleApi;
 "#;
 
+pub const WORKER: &str = r#"import { createWorker } from "@patchship/gateway/cloudflare";
+
+export { PatchShipStore } from "@patchship/gateway/cloudflare";
+
+export default createWorker({ singlePage: SINGLE_PAGE });
+"#;
+
+const WORKER_PATH: &str = "patchship-worker.ts";
+const WRANGLER_CONFIGS: &[&str] = &["wrangler.jsonc", "wrangler.json"];
+
 const EDGE_PATH: &str = "netlify/edge-functions/patchship-page.ts";
 const FUNCTION_PATH: &str = "netlify/functions/patchship.ts";
 
@@ -169,6 +179,45 @@ pub fn connect(root: &Path, host: HostName, framework: FrameworkName) -> Result<
         }
         FrameworkName::Next if host == HostName::Netlify => {
             bail!("PatchShip does not support Next.js on Netlify yet. Vite + React works there.")
+        }
+        FrameworkName::Vite if host == HostName::Cloudflare => {
+            let config = first_existing(root, VITE_CONFIGS)
+                .context("There is no vite.config file. Create one with a `plugins` list first.")?;
+            let source = read(root, &config).unwrap_or_default();
+            add(
+                &config,
+                edit::add_vite_plugin(&config, &source)?,
+                "adds the PatchShip plugin",
+            );
+            if root.join("wrangler.toml").is_file() {
+                bail!(
+                    "PatchShip needs wrangler.jsonc instead of wrangler.toml. Wrangler reads both, and Cloudflare recommends wrangler.jsonc."
+                );
+            }
+            let wrangler = first_existing(root, WRANGLER_CONFIGS).context(
+                "There is no wrangler.jsonc. Cloudflare Pages sites have to move to Workers first, \
+                 which PatchShip never does by itself.",
+            )?;
+            let source = read(root, &wrangler).unwrap_or_default();
+            let single_page = source.contains("single-page-application")
+                || read(root, WORKER_PATH)
+                    .is_some_and(|worker| worker.contains("singlePage: true"));
+            add(
+                &wrangler,
+                edit::add_worker(&wrangler, &source, single_page)?,
+                "puts the PatchShip Worker in front of your files",
+            );
+            let worker = WORKER.replace("SINGLE_PAGE", &single_page.to_string());
+            add(
+                WORKER_PATH,
+                worker,
+                "shows visitors the live version and receives your saves",
+            );
+        }
+        FrameworkName::Next if host == HostName::Cloudflare => {
+            bail!(
+                "Cloudflare does not let a Worker run code that arrives later, so Next.js cannot be updated live there."
+            )
         }
         FrameworkName::Vite => {
             let config = first_existing(root, VITE_CONFIGS)
@@ -345,6 +394,16 @@ pub fn disconnect(root: &Path) -> Result<Vec<Change>> {
     for value in ["true", "false"] {
         if read(root, EDGE_PATH) == Some(NETLIFY_EDGE.replace("SINGLE_PAGE", value)) {
             set(EDGE_PATH, None, "removes the PatchShip edge function");
+        }
+    }
+    for value in ["true", "false"] {
+        if read(root, WORKER_PATH) == Some(WORKER.replace("SINGLE_PAGE", value)) {
+            if let Some(config) = first_existing(root, WRANGLER_CONFIGS) {
+                let source = read(root, &config).unwrap_or_default();
+                let plain = edit::remove_worker(&source, value == "true");
+                set(&config, Some(plain), "removes the PatchShip Worker");
+            }
+            set(WORKER_PATH, None, "removes the PatchShip Worker");
         }
     }
     if read(root, FUNCTION_PATH).as_deref() == Some(NETLIFY_FUNCTION) {

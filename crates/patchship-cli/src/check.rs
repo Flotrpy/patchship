@@ -237,6 +237,18 @@ pub fn compare_live(api: &Api, status: &Status, config: &Config) -> Result<()> {
         std::thread::sleep(Duration::from_secs(wait));
         visit = api.visit("/")?;
         if shows_live(&visit, status, config.framework()) {
+            // A right page with a missing script is still a broken site.
+            for path in scripts(&visit.text) {
+                let script = api.visit(&path)?;
+                if script.status != 200 || !script.content_type.contains("javascript") {
+                    bail!(
+                        "The page is right, but its script {path} does not load (status {}, type {}). \
+                         Visitors see a broken page. Run `patchship undo`, then `patchship doctor`.",
+                        script.status,
+                        script.content_type
+                    );
+                }
+            }
             println!("check     visitors get what should be live");
             return Ok(());
         }
@@ -248,6 +260,23 @@ pub fn compare_live(api: &Api, status: &Status, config: &Config) -> Result<()> {
                 .is_ok_and(|found| found.status == 200 && found.content_type.contains("javascript"))
         });
     bail!("{}", explain(&visit, worker))
+}
+
+/// Addresses of the page's own scripts.
+fn scripts(html: &str) -> Vec<String> {
+    html.split("<script")
+        .skip(1)
+        .filter_map(|part| {
+            part.split('>')
+                .next()?
+                .split("src=\"")
+                .nth(1)?
+                .split('"')
+                .next()
+        })
+        .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+        .map(|path| path.replace("&amp;", "&"))
+        .collect()
 }
 
 fn shows_live(visit: &Visit, status: &Status, framework: Framework) -> bool {
@@ -362,6 +391,13 @@ mod tests {
         assert!(!next("/_patchship/file/old/patch-0.js", &patch));
         assert!(next("<p>Hi</p>", &status(None, &[])));
         assert!(!next("/_patchship/file/old/patch-0.js", &status(None, &[])));
+    }
+
+    #[test]
+    fn finds_the_scripts_that_a_page_needs() {
+        let html = r#"<script type="module" src="/assets/a.js"></script><script>x</script>
+            <script async src="https://cdn.example/b.js"></script><script src="/c.js?a=1&amp;b=2" async=""></script>"#;
+        assert_eq!(scripts(html), ["/assets/a.js", "/c.js?a=1&b=2"]);
     }
 
     #[test]

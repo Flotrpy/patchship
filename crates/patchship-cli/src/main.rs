@@ -2,6 +2,7 @@
 
 mod api;
 mod check;
+mod cloudflare;
 mod config;
 mod connect;
 mod handlers;

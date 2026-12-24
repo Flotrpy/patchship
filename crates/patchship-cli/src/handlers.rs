@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use patchship_core::change::Host;
 use patchship_core::hash::ContentHash;
 use patchship_core::index::Index;
 use patchship_core::path::RelPath;
@@ -85,6 +86,19 @@ fn find(index: &Index) -> Result<Vec<Handler>> {
 
 pub struct Handlers {
     root: PathBuf,
+}
+
+/// Cloudflare does not let a Worker compile WebAssembly that arrives later.
+pub fn check_host(index: &Index, host: Host) -> Result<()> {
+    if host == Host::Cloudflare
+        && let Some(handler) = find(index)?.first()
+    {
+        bail!(
+            "handlers/{} cannot run on Cloudflare, which does not allow new programs without a deploy.",
+            handler.name
+        );
+    }
+    Ok(())
 }
 
 impl Handlers {

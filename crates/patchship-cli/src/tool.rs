@@ -114,6 +114,18 @@ impl Tool {
         Ok(printed + &String::from_utf8_lossy(&output.stderr))
     }
 
+    /// Runs a program of the project itself, such as its build.
+    pub fn run_npx(&self, args: &[&str]) -> Result<()> {
+        let status = Command::new(script("npx"))
+            .args(args)
+            .current_dir(&self.root)
+            .status()?;
+        if !status.success() {
+            bail!("`npx {}` failed. Its message is above.", args.join(" "));
+        }
+        Ok(())
+    }
+
     /// Runs a step that prints JSON.
     pub fn json(&self, args: &[&str]) -> Result<Value> {
         let text = self.quiet(args, None)?;
