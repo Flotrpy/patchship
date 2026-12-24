@@ -42,6 +42,8 @@ pub enum Reason {
     HostConfig(RelPath),
     ServerCode(RelPath),
     FixedAddress(RelPath),
+    /// Written by the framework's worker.
+    Other(String),
 }
 
 impl fmt::Display for Reason {
@@ -56,6 +58,7 @@ impl fmt::Display for Reason {
             Self::FrameworkConfig(path) => write!(f, "framework config changed in {path}"),
             Self::HostConfig(path) => write!(f, "host config changed in {path}"),
             Self::ServerCode(path) => write!(f, "{path} runs on the server"),
+            Self::Other(text) => f.write_str(text),
             Self::FixedAddress(path) => {
                 write!(
                     f,

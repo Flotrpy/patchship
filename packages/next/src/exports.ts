@@ -1,5 +1,6 @@
 import MagicString from "magic-string";
 import { parseSync } from "oxc-parser";
+import { transformSync } from "oxc-transform";
 
 /** The parts of the syntax tree that are used here. */
 interface Node {
@@ -124,4 +125,22 @@ export function unwrapExports(filename: string, source: string): Unwrapped {
     }
   }
   return result;
+}
+
+/** Removes the types, which also drops imports that are only used as types. */
+export function stripTypes(
+  filename: string,
+  source: string,
+  jsx: "preserve" | "automatic",
+  define: Record<string, string> = {},
+) {
+  const result = transformSync(filename, source, {
+    lang: /\.[cm]?ts$/.test(filename) ? "ts" : "tsx",
+    jsx: jsx === "preserve" ? "preserve" : { runtime: "automatic", development: false },
+    target: "es2022",
+    define,
+  });
+  const [error] = result.errors;
+  if (error) throw new Error(error.codeframe ?? error.message);
+  return result.code;
 }

@@ -134,7 +134,8 @@ fn count(number: usize, thing: &str) -> String {
 
 fn names(paths: &[RelPath]) -> String {
     match paths {
-        [] => String::new(),
+        // `patchship push` ships whatever changed, without watching a save.
+        [] => "(patchship push)".into(),
         [first] => first.to_string(),
         [first, rest @ ..] => format!("{first} and {} more", rest.len()),
     }

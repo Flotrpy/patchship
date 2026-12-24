@@ -2,6 +2,7 @@
 //! change rules, manifests, signing, storage and file watching.
 
 pub mod change;
+pub mod edit;
 pub mod graph;
 pub mod hash;
 pub mod imports;

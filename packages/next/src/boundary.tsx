@@ -5,7 +5,8 @@ import * as jsxRuntime from "react/jsx-runtime";
 
 /** What the root layout tells the browser about the live version. */
 export interface LivePatch {
-  version: string;
+  /** Names the patch. The same for the same code. */
+  key: string;
   /** Modules whose exported components changed. */
   modules: string[];
   script: string;
@@ -57,12 +58,12 @@ export function PatchShipProvider(props: { live: LivePatch | null; children: Rea
   return <LiveContext.Provider value={props.live}>{props.children}</LiveContext.Provider>;
 }
 
-function instance(version: string, modules: Modules, id: string): Exports {
+function instance(key: string, modules: Modules, id: string): Exports {
   const { instances, provided } = shared();
-  let made = instances.get(version);
+  let made = instances.get(key);
   if (!made) {
     made = new Map();
-    instances.set(version, made);
+    instances.set(key, made);
   }
   const known = made.get(id);
   if (known) return known;
@@ -71,7 +72,7 @@ function instance(version: string, modules: Modules, id: string): Exports {
     const exports: Exports = {};
     // Saved first, so that modules importing each other do not loop.
     made.set(id, exports);
-    module(exports, (dependency) => instance(version, modules, dependency));
+    module(exports, (dependency) => instance(key, modules, dependency));
     return exports;
   }
   const original = provided.get(id);
@@ -89,7 +90,7 @@ const SCRIPT_TIMEOUT_MS = 10_000;
  */
 function loadScript(live: LivePatch): Promise<void> {
   const { loading } = shared();
-  const known = loading.get(live.version);
+  const known = loading.get(live.key);
   if (known) return known;
   const settled = new Promise<void>((done) => {
     const script = document.createElement("script");
@@ -100,24 +101,24 @@ function loadScript(live: LivePatch): Promise<void> {
     script.async = true;
     document.head.append(script);
   });
-  loading.set(live.version, settled);
+  loading.set(live.key, settled);
   return settled;
 }
 
 function newer(live: LivePatch, id: string, name: string): unknown {
   const all = shared();
-  const source = all.sources[live.version];
-  if (!all.patches[live.version] && source) {
+  const source = all.sources[live.key];
+  if (!all.patches[live.key] && source) {
     // On the server. The script only fills `patches`, as it does in the browser.
     new Function(source)();
   }
-  let modules = all.patches[live.version];
+  let modules = all.patches[live.key];
   if (!modules && typeof window !== "undefined") {
     // While this waits, React keeps the server's HTML on the screen.
     React.use(loadScript(live));
-    modules = all.patches[live.version];
+    modules = all.patches[live.key];
   }
-  return modules && instance(live.version, modules, id)[name];
+  return modules && instance(live.key, modules, id)[name];
 }
 
 const isComponent = (value: unknown, name: string): value is React.ComponentType =>

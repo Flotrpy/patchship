@@ -5,6 +5,7 @@ export {
   API_PREFIX,
   type BaseManifest,
   type FileIndex,
+  fileIndex,
   Gateway,
   type GatewayOptions,
   type LiveView,
@@ -14,4 +15,4 @@ export {
 export { decodePack, type FileInfo, isSafePath, MAX_FILE_BYTES, PROTOCOL } from "./pack.ts";
 export { contentType, matchPage, pageCandidates, pageReferences } from "./serve.ts";
 export { parseKeys, type UploadKey, verifyRequest } from "./sign.ts";
-export type { State, Version } from "./state.ts";
+export { activeVersion, parseState, type State, type Version } from "./state.ts";

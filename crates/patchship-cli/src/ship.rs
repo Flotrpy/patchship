@@ -14,7 +14,7 @@ use patchship_core::path::RelPath;
 
 use crate::api::{Api, Refused, Usage};
 use crate::config::Config;
-use crate::worker::Worker;
+use crate::worker::{Built, Worker};
 
 pub struct Shipper {
     root: PathBuf,
@@ -23,7 +23,12 @@ pub struct Shipper {
     worker: Worker,
     base_id: ContentHash,
     base: Tree,
+    /// Sources of the deployment that the worker has not been told about yet.
+    new_sources: Option<serde_json::Value>,
     live: Option<String>,
+    /// Versions this session has seen. Going back to one of them, as undo does,
+    /// cannot hide anybody else's work.
+    seen: BTreeSet<String>,
     stored: BTreeSet<ContentHash>,
     guard: Guard,
     last: Option<Tree>,
@@ -106,7 +111,7 @@ fn fixed_addresses(overlay: &Overlay, base: &Tree) -> impl Iterator<Item = Reaso
 }
 
 /// Reads a finished build. Returns its files and where each one is on disk.
-fn read_build(folders: &[&Path]) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)> {
+fn read_build(folders: &[PathBuf]) -> Result<(Tree, BTreeMap<RelPath, PathBuf>)> {
     fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<RelPath, PathBuf>) -> Result<()> {
         for entry in fs::read_dir(folder)? {
             let path = entry?.path();
@@ -143,7 +148,7 @@ impl Shipper {
                 config.host().deploy_command()
             );
         };
-        let worker = Worker::start(root)?;
+        let worker = Worker::start(root, config.framework())?;
         let missing: Vec<&str> = base
             .env
             .iter()
@@ -164,6 +169,12 @@ impl Shipper {
             worker,
             base_id: base.id,
             base: base.tree(),
+            new_sources: base.next,
+            seen: status
+                .versions
+                .iter()
+                .map(|version| version.id.clone())
+                .collect(),
             live: status.live,
             stored: status.stored,
             guard,
@@ -174,14 +185,16 @@ impl Shipper {
 
     /// Builds once without shipping, so the first save is as fast as the rest.
     pub fn warm_up(&mut self) -> Result<()> {
-        let built = self.worker.build()?;
-        let folders: Vec<&Path> = [Some(&built.out_dir), built.public_dir.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(PathBuf::as_path)
-            .collect();
-        self.last = Some(read_build(&folders)?.0);
+        if let Built::Files(folders) = self.build()? {
+            self.last = Some(read_build(&folders)?.0);
+        }
         Ok(())
+    }
+
+    fn build(&mut self) -> Result<Built> {
+        let built = self.worker.build(self.new_sources.as_ref())?;
+        self.new_sources = None;
+        Ok(built)
     }
 
     pub fn ship(
@@ -198,17 +211,22 @@ impl Shipper {
             return Ok(Outcome::NeedsDeploy(reasons));
         }
 
-        let built = self.worker.build()?;
-        let folders: Vec<&Path> = [Some(&built.out_dir), built.public_dir.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(PathBuf::as_path)
-            .collect();
+        let folders = match self.build()? {
+            Built::Files(folders) => folders,
+            Built::NeedsDeploy(texts) => {
+                let reasons = texts.into_iter().map(Reason::Other).collect();
+                return Ok(Outcome::NeedsDeploy(reasons));
+            }
+        };
         let (tree, places) = read_build(&folders)?;
         if self.last.as_ref() == Some(&tree) {
             return Ok(Outcome::NoChange);
         }
         let overlay = tree.overlay_on(&self.base);
+        if self.live.is_none() && overlay == Overlay::default() {
+            self.last = Some(tree);
+            return Ok(Outcome::NoChange);
+        }
         let fixed: BTreeSet<Reason> = fixed_addresses(&overlay, &self.base).collect();
         if !fixed.is_empty() {
             return Ok(Outcome::NeedsDeploy(fixed));
@@ -222,9 +240,20 @@ impl Shipper {
                 self.refresh()?;
                 self.upload(&overlay, &places, &sources)?
             }
+            Err(error) if is_refused(&error, "conflict") => {
+                self.refresh()?;
+                let undone = self
+                    .live
+                    .as_ref()
+                    .is_none_or(|live| self.seen.contains(live));
+                if !undone {
+                    // Somebody else saved. The next save builds on theirs.
+                    return Err(error);
+                }
+                self.upload(&overlay, &places, &sources)?
+            }
             Err(error) => {
-                // Whatever went live meanwhile, the next save builds on it.
-                if is_refused(&error, "conflict") || is_refused(&error, "base-changed") {
+                if is_refused(&error, "base-changed") {
                     self.refresh()?;
                 }
                 return Err(error);
@@ -235,6 +264,7 @@ impl Shipper {
             .extend(overlay.files.values().map(|file| file.hash));
         self.last = Some(tree);
         self.live.clone_from(&changed.live);
+        self.seen.extend(changed.live.clone());
         Ok(Outcome::Live(Shipped {
             version: changed.live.unwrap_or_default(),
             files,
@@ -268,6 +298,9 @@ impl Shipper {
     fn refresh(&mut self) -> Result<()> {
         let status = self.api.status()?;
         if let Some(base) = status.base {
+            if self.base_id != base.id {
+                self.new_sources.clone_from(&base.next);
+            }
             self.base_id = base.id;
             self.base = base.tree();
         }
@@ -374,7 +407,6 @@ mod tests {
             dir.path().join("public"),
             dir.path().join("missing"),
         ];
-        let folders: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
         let (tree, places) = read_build(&folders).unwrap();
         let names: Vec<&str> = tree.0.keys().map(RelPath::as_str).collect();
         assert_eq!(names, ["assets/a.js", "index.html", "logo.svg"]);
